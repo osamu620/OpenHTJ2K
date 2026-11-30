@@ -677,13 +677,12 @@ _sec_rejects(security_tile_components_count security_tile_components_count.j2c
 # The first file is refused before any tile is set up, from the main-header progression
 # order changes that each of its tiles takes (it took 21-27 s on the macOS x86-64 CI
 # runners when the steps were counted only as the tiles were set up).  That count leaves
-# out the tiles whose first tile-part has a COD, COC or POC: in the next file (23 KB), 20 x
-# 20 tiles of one sample and 32 components with 32 decomposition levels, 1500 PCRL changes
-# in the main header cover resolutions 1-32 of every component, 2.7 x 10^8 steps over the
-# 400 tiles.  The even tiles replace them with a POC of their own, and the odd ones have 0
-# decomposition levels from a tile-part COD, so the changes cover none of their
-# resolutions: the codestream takes few steps and decodes (its tile-parts have no packet
-# data).
+# out the tiles whose first tile-part has a COD, COC or POC: in the next file (31 KB), 10 x
+# 10 tiles of one sample and 32 components with 32 decomposition levels, 4000 PCRL changes
+# in the main header cover resolutions 1-32 of every component, 4.1 x 10^8 steps over the
+# 100 tiles.  Every tile replaces them with a POC of its own, so the codestream takes few
+# steps and decodes (its tile-parts have no packet data).  The file is a fuzzing seed (see
+# tests/fuzz/make_seed_corpus.sh), so it is kept quick to decode: 0.04 s.
 foreach(_t 1 4)
   _sec_decode_discard(security_poc_steps_tile_override_t${_t} security_poc_steps_tile_override.j2c ${_t})
 endforeach()
