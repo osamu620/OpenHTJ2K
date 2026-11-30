@@ -671,13 +671,22 @@ _sec_rejects(security_line_buffers_budget security_line_buffers_budget.j2c
 # progression steps by the larger of 2^28 and 64 per codestream byte, and the
 # tile-components set up by the larger of 2^20 and one per codestream byte.
 _sec_rejects(security_poc_steps_budget security_poc_steps_budget.j2c
-             "its packet progressions would take more than .* not supported" mt)
+             "the packet progressions of its 65535 tiles would take more than .* not supported" mt)
 _sec_rejects(security_tile_components_count security_tile_components_count.j2c
              "sets up more than 1048576 tile-components .* not supported" mt)
-# The progression steps are counted tile by tile, so the first file is refused only
-# after many of its tiles are set up: 2-5 s on Linux CI, 21-27 s (once over 30) on the
-# macOS x86-64 runners.
-set_tests_properties(security_poc_steps_budget security_poc_steps_budget_mt PROPERTIES TIMEOUT 120)
+# The first file is refused before any tile is set up, from the main-header progression
+# order changes that each of its tiles takes (it took 21-27 s on the macOS x86-64 CI
+# runners when the steps were counted only as the tiles were set up).  That count leaves
+# out the tiles whose first tile-part has a COD, COC or POC: in the next file (23 KB), 20 x
+# 20 tiles of one sample and 32 components with 32 decomposition levels, 1500 PCRL changes
+# in the main header cover resolutions 1-32 of every component, 2.7 x 10^8 steps over the
+# 400 tiles.  The even tiles replace them with a POC of their own, and the odd ones have 0
+# decomposition levels from a tile-part COD, so the changes cover none of their
+# resolutions: the codestream takes few steps and decodes (its tile-parts have no packet
+# data).
+foreach(_t 1 4)
+  _sec_decode_discard(security_poc_steps_tile_override_t${_t} security_poc_steps_tile_override.j2c ${_t})
+endforeach()
 
 # Packet-header work sized by header values: 2048 x 2048 in 4 x 4 code-blocks (262144 of
 # them, in one precinct) and 4096 layers, each packet one byte that says "not empty, no

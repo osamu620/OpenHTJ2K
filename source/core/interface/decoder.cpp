@@ -883,6 +883,7 @@ void openhtj2k_decoder_impl::invoke_line_based(std::vector<int32_t *> &buf,
     }
     tileSet[tile_index].add_tile_part(sot, in, main_header);
   });
+  j2k_tile::check_progression_steps(main_header, tileSet);
 
   // Each tile writes its own part of buf.
   std::vector<uint32_t> order(tileSet.size());
@@ -960,6 +961,7 @@ void openhtj2k_decoder_impl::invoke_line_based_stream(
     }
     tileSet[tile_index].add_tile_part(sot, in, main_header);
   });
+  j2k_tile::check_progression_steps(main_header, tileSet);
 
   // Compute tile-component geometry (pixel offset + size at active resolution).
   auto get_tile_geom = [&](uint32_t tx, uint32_t ty, uint16_t c, uint32_t &x_off, uint32_t &y_off,

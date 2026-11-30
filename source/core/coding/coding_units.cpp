@@ -4689,6 +4689,12 @@ constexpr uint64_t kMinProgressionSteps = uint64_t{1} << 28;
 // and per codestream byte
 constexpr uint64_t kProgressionStepsPerByte = 64;
 
+// The steps of the packet progressions a codestream may take: the larger of
+// kMinProgressionSteps and kProgressionStepsPerByte per codestream byte.
+static uint64_t max_progression_steps(const j2k_main_header &mh) {
+  return std::max(kMinProgressionSteps, sat_mul(kProgressionStepsPerByte, mh.codestream_bytes));
+}
+
 // Heap bytes of a j2k_tile_component beyond the object: its step sizes and precinct sizes.
 constexpr uint64_t kTileComponentHeapBytes = 3 * 97 + 8 * 33 + 3 * kHeapBlockBytes;
 // Bytes of one progression order change in porder_info (its six vectors, which may hold up
@@ -4880,6 +4886,8 @@ void j2k_tile::init_from_first_tile_part(j2k_main_header &main_header, j2k_tilep
     this->tcomp[c].init(&main_header, tphdr, this, c);
   }
 
+  main_header_progressions_ = tphdr->COD == nullptr && tphdr->COC.empty() && tphdr->POC == nullptr;
+
   // apply POC, if any.  Each tile keeps its own copy of the progression changes.
   const POC_marker *poc = (tphdr->POC != nullptr) ? tphdr->POC.get() : main_header.POC.get();
   if (poc != nullptr) charge_structure(poc->nPOC * kPocEntryBytes, "its progression order changes", false);
@@ -5012,6 +5020,54 @@ bool j2k_tile::decode_inline() const {
 #else
   #define OPENHTJ2K_TILE_INLINE_SCOPE() (void)0
 #endif
+
+// create_tile_buf() counts the steps of each tile's packet progressions as it sets the tile
+// up, and refuses the codestream once the count passes max_progression_steps().  A codestream
+// over the budget was thus refused only after its tiles had taken the steps the budget allows:
+// one with 9361 progression order changes in its main header and 65535 tiles took 1.6 s, and
+// 21-27 s on slower CI runners.  This check refuses it before any tile is set up, with a lower
+// bound of that count.  A tile without tile-parts, and one whose first tile-part header has no
+// COD, COC or POC, take their decomposition levels and progression order changes from the
+// main header; the changes of later tile-parts follow those (add_tile_part()).
+// create_tile_buf() counts each change at least once for every (component, resolution) pair it
+// covers, so every such tile takes at least the steps of the main-header changes counted
+// that way.  A tile with its own coding style or changes is not counted.
+void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::vector<j2k_tile> &tiles) {
+  const POC_marker *poc = main_header.POC.get();
+  if (poc == nullptr || poc->nPOC == 0 || main_header.COD == nullptr) return;
+  uint64_t num_tiles = 0;
+  for (const j2k_tile &t : tiles) {
+    if (t.num_tile_part == 0 || (t.tcomp != nullptr && t.main_header_progressions_)) ++num_tiles;
+  }
+  if (num_tiles == 0) return;
+  // The resolutions of each component: a main-header COC overrides the COD, except one that
+  // gives a DFS index instead of a level count (j2k_tile_component::init()).
+  const uint16_t num_components = main_header.SIZ->get_num_components();
+  std::vector<uint8_t> resolutions(num_components);
+  for (uint16_t c = 0; c < num_components; ++c) {
+    COC_marker *coc  = marker_for_component(main_header.COC, c);
+    const uint8_t NL = (coc != nullptr && !coc->is_dfs_defined()) ? coc->get_dwt_levels()
+                                                                  : main_header.COD->get_dwt_levels();
+    resolutions[c]   = static_cast<uint8_t>(NL + 1U);
+  }
+  const uint64_t max_steps = max_progression_steps(main_header);
+  uint64_t tile_steps      = 0;
+  for (unsigned long i = 0; i < poc->nPOC; ++i) {
+    const uint8_t RS  = poc->RSpoc[i];
+    const uint16_t CE = std::min(poc->CEpoc[i], num_components);
+    for (uint16_t c = poc->CSpoc[i]; c < CE; ++c) {
+      const uint8_t re = std::min(poc->REpoc[i], resolutions[c]);
+      if (re > RS) tile_steps += static_cast<uint64_t>(re - RS);
+    }
+    if (sat_mul(tile_steps, num_tiles) > max_steps) {
+      open_htj2k::detail::fail(
+          "codestream: the packet progressions of its %llu tiles would take more than %llu steps, the "
+          "larger of 2^28 and 64 per codestream byte (each tile takes at least %llu) — not supported.",
+          static_cast<unsigned long long>(num_tiles), static_cast<unsigned long long>(max_steps),
+          static_cast<unsigned long long>(tile_steps));
+    }
+  }
+}
 
 void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
   // First of all: the rest of this function needs the tile set up.
@@ -5269,8 +5325,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
     // 2 x 2 precincts): a codestream may take at most the larger of kMinProgressionSteps and
     // kProgressionStepsPerByte per codestream byte, which the steps of a codestream's own
     // packets stay far below.
-    const uint64_t max_steps =
-        std::max(kMinProgressionSteps, sat_mul(kProgressionStepsPerByte, main_header.codestream_bytes));
+    const uint64_t max_steps = max_progression_steps(main_header);
     for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
       RS  = porder_info.RSpoc[i];
       CS  = porder_info.CSpoc[i];

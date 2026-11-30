@@ -1,3 +1,14 @@
+# [Unreleased]
+
+## Fixed
+- Decoder: a codestream with many progression order changes (POC) in its main
+  header and many tiles was refused only after its tiles had taken the whole
+  progression-step budget (the larger of 2^28 steps and 64 per codestream
+  byte): 1.6 s for a 65 KB codestream, 21-27 s on slower CI runners. It is now
+  refused before any tile is set up, from the steps that each tile taking the
+  main-header changes takes at least. A decode of a row window, which sets up
+  only some of the tiles, now refuses such a codestream as well.
+
 # [0.30.0] - 2026-11-26
 
 Faster decoding. On one thread, lossy (9/7) HTJ2K images decode 24% faster than

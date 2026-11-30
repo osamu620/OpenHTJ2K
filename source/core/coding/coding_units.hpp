@@ -985,6 +985,10 @@ class j2k_tile : public j2k_tile_base {
   std::vector<CRP> cached_crp_;
   bool crp_cached_ = false;
 
+  // Decoder: the first tile-part's header has no COD, COC or POC, so the tile takes its
+  // decomposition levels and progression order changes from the main header
+  // (check_progression_steps()).
+  bool main_header_progressions_ = false;
   // Decoder: the codestream lacks data of this tile (is_data_missing()), and the
   // code-blocks whose data a packet cut short, trimmed once the packets are read.
   bool data_missing_ = false;
@@ -1116,6 +1120,10 @@ class j2k_tile : public j2k_tile_base {
   void add_tile_part(SOT_marker &tmpSOT, j2c_src_memory &in, j2k_main_header &main_header);
   // create buffer to store compressed data for decoding
   void create_tile_buf(j2k_main_header &main_header);
+  // Decoder, after the tile-parts of tiles are read and before any of them is set up:
+  // refuses a codestream whose packet progressions would take more steps than
+  // create_tile_buf() allows, the way it would refuse it after setting up tiles.
+  static void check_progression_steps(j2k_main_header &main_header, const std::vector<j2k_tile> &tiles);
   // After create_tile_buf(): the codestream lacks data of this tile.  It has no tile-part,
   // ends inside one, or a packet header or a code-block's data runs past the bytes there
   // are; the tile decodes from the data it has.
