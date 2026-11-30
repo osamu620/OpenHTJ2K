@@ -8,6 +8,13 @@
   refused before any tile is set up, from the steps that each tile taking the
   main-header changes takes at least. A decode of a row window, which sets up
   only some of the tiles, now refuses such a codestream as well.
+- Decoder: the packet progressions go over every layer, resolution and
+  component of a progression order change, also where a tile-component has no
+  samples and so no packets, and those loops did not count against the
+  progression-step budget. A 12 KB codestream with empty tile-components, 4096
+  components and 65535 layers kept the decoder busy for 86 s (more with more
+  components or tiles). The budget now counts those loops, and a change past
+  the resolutions the components have, or without a component, is skipped.
 
 # [0.30.0] - 2026-11-26
 
