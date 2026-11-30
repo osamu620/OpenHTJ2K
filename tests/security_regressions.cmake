@@ -683,9 +683,28 @@ _sec_rejects(security_tile_components_count security_tile_components_count.j2c
 # 100 tiles.  Every tile replaces them with a POC of its own, so the codestream takes few
 # steps and decodes (its tile-parts have no packet data).  The file is a fuzzing seed (see
 # tests/fuzz/make_seed_corpus.sh), so it is kept quick to decode: 0.04 s.
+# The next file (32 KB) has the same main header, but its tiles have 0 decomposition levels
+# from a tile-part COD instead of a POC: they take the main-header changes, which cover none
+# of their resolutions and so are skipped.  It decodes in under 0.01 s (0.12 s while each
+# change still went over the precinct sizes of the tile).  The check before the tiles are
+# set up has to leave these tiles out: counted with the main-header levels, they would
+# refuse the file.
 foreach(_t 1 4)
   _sec_decode_discard(security_poc_steps_tile_override_t${_t} security_poc_steps_tile_override.j2c ${_t})
+  _sec_decode_discard(security_poc_steps_tile_cod_t${_t} security_poc_steps_tile_cod.j2c ${_t})
 endforeach()
+# The progressions go over every layer, resolution and component of a change, also where a
+# tile-component has no samples and so neither precincts nor packets: 2 x 2 tiles of one
+# sample at odd positions and 4096 components subsampled by 2, so that three tiles have no
+# samples, and 65535 layers (12 KB each).  The first has a POC change over resolutions 0-254
+# (65535 x 255 x 4096 loop steps a tile, 86 s before a check refused the fourth tile), the
+# second none, with the 65535 layers of its COD progression; its tile-parts carry the COD
+# again, so that the check before the tiles are set up leaves them out.  The steps now count
+# those loops, with the resolutions limited to those the components have.
+_sec_rejects(security_progression_loops_poc security_progression_loops_poc.j2c
+             "the packet progressions of its 4 tiles would take more than .* not supported" mt)
+_sec_rejects(security_progression_loops_cod security_progression_loops_cod.j2c
+             "tile 0: its packet progressions would take more than .* not supported" mt)
 
 # Packet-header work sized by header values: 2048 x 2048 in 4 x 4 code-blocks (262144 of
 # them, in one precinct) and 4096 layers, each packet one byte that says "not empty, no

@@ -5029,9 +5029,12 @@ bool j2k_tile::decode_inline() const {
 // bound of that count.  A tile without tile-parts, and one whose first tile-part header has no
 // COD, COC or POC, take their decomposition levels and progression order changes from the
 // main header; the changes of later tile-parts follow those (add_tile_part()).
-// create_tile_buf() counts each change at least once for every (component, resolution) pair it
-// covers, so every such tile takes at least the steps of the main-header changes counted
-// that way.  A tile with its own coding style or changes is not counted.
+// create_tile_buf() counts a change as one step if it covers no component or resolution,
+// and otherwise at least its components times its resolutions (plus one), with the
+// resolutions limited to those of the component that has the most: that many once, and once
+// more for each layer (LRCP, RLCP) or each precinct position (at least one).  Every such tile
+// takes at least those steps of the main-header changes.  A tile with its own coding style
+// or changes is not counted.
 void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::vector<j2k_tile> &tiles) {
   const POC_marker *poc = main_header.POC.get();
   if (poc == nullptr || poc->nPOC == 0 || main_header.COD == nullptr) return;
@@ -5040,24 +5043,30 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
     if (t.num_tile_part == 0 || (t.tcomp != nullptr && t.main_header_progressions_)) ++num_tiles;
   }
   if (num_tiles == 0) return;
-  // The resolutions of each component: a main-header COC overrides the COD, except one that
-  // gives a DFS index instead of a level count (j2k_tile_component::init()).
+  // The resolutions of the component that has the most: a main-header COC overrides the COD,
+  // except one that gives a DFS index instead of a level count (j2k_tile_component::init()).
   const uint16_t num_components = main_header.SIZ->get_num_components();
-  std::vector<uint8_t> resolutions(num_components);
+  uint8_t max_NL                = 0;
   for (uint16_t c = 0; c < num_components; ++c) {
     COC_marker *coc  = marker_for_component(main_header.COC, c);
     const uint8_t NL = (coc != nullptr && !coc->is_dfs_defined()) ? coc->get_dwt_levels()
                                                                   : main_header.COD->get_dwt_levels();
-    resolutions[c]   = static_cast<uint8_t>(NL + 1U);
+    max_NL           = std::max(max_NL, NL);
   }
+  const uint16_t numlayers = main_header.COD->get_number_of_layers();
   const uint64_t max_steps = max_progression_steps(main_header);
   uint64_t tile_steps      = 0;
   for (unsigned long i = 0; i < poc->nPOC; ++i) {
-    const uint8_t RS  = poc->RSpoc[i];
-    const uint16_t CE = std::min(poc->CEpoc[i], num_components);
-    for (uint16_t c = poc->CSpoc[i]; c < CE; ++c) {
-      const uint8_t re = std::min(poc->REpoc[i], resolutions[c]);
-      if (re > RS) tile_steps += static_cast<uint64_t>(re - RS);
+    const uint8_t RS   = poc->RSpoc[i];
+    const uint8_t RE   = std::min<uint8_t>(poc->REpoc[i], static_cast<uint8_t>(max_NL + 1));
+    const uint16_t CS  = poc->CSpoc[i];
+    const uint16_t CE  = std::min(poc->CEpoc[i], num_components);
+    const uint16_t LYE = std::min(poc->LYEpoc[i], numlayers);
+    if (RE <= RS || CE <= CS) {
+      tile_steps = sat_add(tile_steps, 1);
+    } else {
+      const uint64_t grid = static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
+      tile_steps = sat_add(tile_steps, sat_mul(grid, uint64_t{1} + ((poc->Ppoc[i] < 2) ? LYE : 1U)));
     }
     if (sat_mul(tile_steps, num_tiles) > max_steps) {
       open_htj2k::detail::fail(
@@ -5324,34 +5333,44 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
     // of progression changes, each over every packet of every tile, or positions on a grid of
     // 2 x 2 precincts): a codestream may take at most the larger of kMinProgressionSteps and
     // kProgressionStepsPerByte per codestream byte, which the steps of a codestream's own
-    // packets stay far below.
+    // packets stay far below.  The loops go over the layers, resolutions and components of a
+    // change, and in the position-driven orders over the precinct positions, whether or not a
+    // component has the resolution and the resolution has precincts: the steps are those
+    // loops, and the packets they read.
     const uint64_t max_steps = max_progression_steps(main_header);
+    // The precinct positions of the position-driven orders, the same for every change.
+    element_siz gPP;
+    this->find_gcd_of_precinct_size(gPP);
+    const uint64_t positions = sat_mul(precinct_position_count(pos0.x, this->pos1.x, gPP.x),
+                                       precinct_position_count(pos0.y, this->pos1.y, gPP.y));
     for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
       RS  = porder_info.RSpoc[i];
       CS  = porder_info.CSpoc[i];
       LYE = std::min(porder_info.LYEpoc[i], numlayers);
-      RE  = porder_info.REpoc[i];
-      CE  = std::min(porder_info.CEpoc[i], num_components);
-      PO  = porder_info.Ppoc[i];
+      // No component has a resolution past max_c_NL.
+      RE = std::min<uint8_t>(porder_info.REpoc[i], static_cast<uint8_t>(max_c_NL + 1));
+      CE = std::min(porder_info.CEpoc[i], num_components);
+      PO = porder_info.Ppoc[i];
+      // A change without a resolution or a component reads no packet, and is skipped below.
+      const bool empty_change = RE <= RS || CE <= CS;
       {
-        const uint8_t re_c     = std::min<uint8_t>(RE, static_cast<uint8_t>(max_c_NL + 1));
-        uint64_t box_precincts = 0, box_cr = 0;
-        for (c = CS; c < CE; c++) {
-          const uint8_t re = std::min<uint8_t>(re_c, static_cast<uint8_t>(this->tcomp[c].NL + 1));
-          for (r = RS; r < re; r++) {
-            const j2k_resolution *res = this->tcomp[c].access_resolution(r);
-            box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
-            p_x[c][r] = p_y[c][r] = 0;
+        uint64_t steps = 1;
+        if (!empty_change) {
+          uint64_t box_precincts = 0;
+          for (c = CS; c < CE; c++) {
+            const uint8_t re = std::min<uint8_t>(RE, static_cast<uint8_t>(this->tcomp[c].NL + 1));
+            for (r = RS; r < re; r++) {
+              const j2k_resolution *res = this->tcomp[c].access_resolution(r);
+              box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
+              p_x[c][r] = p_y[c][r] = 0;
+            }
           }
-          box_cr += (re > RS) ? re - RS : 0;
-        }
-        uint64_t steps = box_cr + sat_mul(LYE, box_precincts);
-        if (PO >= 2) {
-          element_siz gPP;
-          this->find_gcd_of_precinct_size(gPP);
-          steps = sat_add(steps, sat_mul(sat_mul(precinct_position_count(pos0.x, this->pos1.x, gPP.x),
-                                                 precinct_position_count(pos0.y, this->pos1.y, gPP.y)),
-                                         box_cr));
+          // Components times resolutions (and one more, for the component loops of their own),
+          // which the loops go over for each layer (LRCP, RLCP) or each precinct position, and
+          // the layers of each precinct.
+          const uint64_t grid = static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
+          steps               = sat_add(sat_add(grid, sat_mul(LYE, box_precincts)),
+                                        sat_mul((PO < 2) ? LYE : positions, grid));
         }
         main_header.progression_steps = sat_add(main_header.progression_steps, steps);
         if (main_header.progression_steps > max_steps) {
@@ -5361,6 +5380,8 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
               static_cast<unsigned>(this->index), static_cast<unsigned long long>(max_steps));
         }
       }
+      // (An order number past 5 is refused below even so.)
+      if (empty_change && PO <= 5) continue;
 
       element_siz PP, cPP, csub;
       std::vector<uint32_t> x_examin;
@@ -5430,7 +5451,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
           }
           break;
         case 2:  // RPCL
-          this->find_gcd_of_precinct_size(PP);
+          PP = gPP;
           precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
           precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
           for (r = RS; r < RE; r++) {
@@ -5489,7 +5510,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
           }
           break;
         case 3:  // PCRL
-          this->find_gcd_of_precinct_size(PP);
+          PP = gPP;
           precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
           precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
           for (uint32_t y : y_examin) {
@@ -5544,7 +5565,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
           }
           break;
         case 4:  // CPRL
-          this->find_gcd_of_precinct_size(PP);
+          PP = gPP;
           precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
           precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
           for (c = CS; c < CE; c++) {
@@ -5601,7 +5622,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
         case 5:  // PRCL (ISO/IEC 15444-2, I.2.6): position-resolution level-component-layer.
                  // Identical body to RPCL (case 2), but the resolution loop is nested inside
                  // the spatial (y, x) loops instead of outermost.
-          this->find_gcd_of_precinct_size(PP);
+          PP = gPP;
           precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
           precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
           for (uint32_t y : y_examin) {
