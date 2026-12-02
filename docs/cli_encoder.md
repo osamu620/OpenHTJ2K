@@ -188,9 +188,13 @@ the container:
     passes that a running estimate of the threshold picks. Only the
     code-blocks that the final cut moves to a higher bit-plane are transcoded,
     from their coded passes.
+  - While the estimate rests on few code-blocks, HT code-blocks are coded at a
+    slope threshold up to √2 times lower than the estimate, which errs on the
+    fine side: passes coded too fine can be moved to a higher bit-plane by the
+    final cut, but passes coded too coarse cannot be refined.
   - Speed, on a 3840x2160 12-bit RGB image, against an encode at the fixed
     step size that gives the same size (whole-process time, Ryzen 9 9950X):
-    - HT at 0.96 bpp takes about 1.2 times as long on all threads and 2.1
+    - HT at 0.96 bpp takes about 1.2 times as long on all threads and 2.2
       times on one.
     - Part 1 at 1 bpp takes about 1.1 and 2.4 times as long.
   - Quality, measured as PSNR:
@@ -198,7 +202,7 @@ the container:
       34.09 dB for the fixed step size of the same size. At 1 bpp, Part 1
       gives 35.23 dB and HT 34.32 dB.
     - The cut pays off most on content with large flat areas. On a 16-bit
-      4096x2160 frame of *Elephants Dream* at 2 bpp, HT gives 86.7 dB, against
+      4096x2160 frame of *Elephants Dream* at 2 bpp, HT gives 87.0 dB, against
       74.1 dB for the fixed step size of the same size, and Part 1 gives
       92.1 dB.
     - Each layer of a five-layer Part 1 codestream is 0.02 to 0.05 dB above

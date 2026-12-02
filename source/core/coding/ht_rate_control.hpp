@@ -54,6 +54,16 @@ struct p1_rd_pass;
 // it is given P1_ESTIMATE_BUDGET times their budget: its models are HT's, whose rates are
 // 8-30% above Part 1's on the images measured.
 constexpr double P1_ESTIMATE_BUDGET = 1.4;
+// While the estimate rests on few measured samples, HT code-blocks are coded at a finer
+// threshold than it: lambda() times 2^(-HT_EARLY_MARGIN x the share of the samples not yet
+// measured).  An HT set coded too fine is moved to a coarser one by the final cut, which
+// costs time; a set coded too coarse cannot be refined, which costs quality.  The early
+// estimate is extrapolated from the first strips; on one Kodak image at 2 bpp it was 1.3 to
+// 1.9 times the exact threshold over the first 37% of the samples.  On the images
+// measured, half an octave removed most of those losses for 4-8% more time on one thread.
+// Part 1 code-blocks gained nothing from it (it only cost time), so they are coded at
+// lambda().
+constexpr double HT_EARLY_MARGIN = 0.5;
 class ht_rc_state {
  public:
   // budget: bytes the code-blocks may take (the target less an estimate of everything else).
@@ -65,6 +75,8 @@ class ht_rc_state {
   // Re-solves the threshold from everything folded.  0 until something is folded.
   void solve();
   double lambda() const { return lambda_; }
+  // The threshold HT code-blocks are coded at (see HT_EARLY_MARGIN).
+  double ht_lambda() const;
 
  private:
   struct sb_class {
@@ -73,7 +85,8 @@ class ht_rc_state {
     std::vector<double> rate;  // bytes of the folded hull steps, by slope bin
   };
   uint64_t budget_;
-  double lambda_ = 0;
+  double lambda_          = 0;
+  uint64_t total_samples_ = 0, seen_samples_ = 0;  // over all classes
   std::vector<sb_class> classes_;
 };
 
