@@ -899,9 +899,14 @@ endforeach()
 # 18/4.38 at 1 bpp, 70/23.3 at 0.25 bpp, 41/11.1 at 0.5 bpp with 256x256 tiles and
 # 32/6.93 at 0.7 bpp on the odd-size image; the thresholds leave room for the small
 # floating-point differences between instruction sets.
+# rate15_coarse: with a coarse base step (Qstep=0.01) many code-blocks are first coded at
+# plane 0, a cleanup pass alone, and the final cut moves some of them to a higher plane.
+# Their new HT sets keep their SigProp and MagRef points: measured 17/2.82; without those
+# points the MSE is 2.98 to 3.01.
 set(_size_check ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_file_size.cmake)
 foreach(_case "rate1;kodim23;1;49152;48906;25;5.3" "rate025;kodim23;0.25;12288;12226;95;28"
-              "rate05_tiles;kodim23;0.5;24576;24453;70;13.5" "rate07_odd;kodim23odd;0.7;34204;34033;42;8.4")
+              "rate05_tiles;kodim23;0.5;24576;24453;70;13.5" "rate07_odd;kodim23odd;0.7;34204;34033;42;8.4"
+              "rate15_coarse;kodim23;1.5;73728;73359;25;2.92")
   list(GET _case 0 _t)
   list(GET _case 1 _img)
   list(GET _case 2 _rate)
@@ -912,6 +917,8 @@ foreach(_case "rate1;kodim23;1;49152;48906;25;5.3" "rate025;kodim23;0.25;12288;1
   set(_extra "")
   if(_t STREQUAL "rate05_tiles")
     set(_extra "Stiles={256,256}")
+  elseif(_t STREQUAL "rate15_coarse")
+    set(_extra "Qstep=0.01")
   endif()
   add_test(NAME enc_${_t} COMMAND open_htj2k_enc -i ${ENCODER_REF_DIR}/${_img}.ppm -o ${_t}.j2c -rate ${_rate} ${_extra})
   add_test(NAME size_${_t} COMMAND ${CMAKE_COMMAND} -DFILE=${_t}.j2c -DMAX=${_max} -DMIN=${_min} -P ${_size_check})
