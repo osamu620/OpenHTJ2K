@@ -896,7 +896,7 @@ endforeach()
 # Rate control (EXPERIMENTAL): -rate cuts the HT code-blocks so that the codestream
 # takes at most rate x image area / 8 bytes.  The search for the budget lands within a
 # few bytes of the target; the size checks allow 0.5% below it.  Measured PAE/MSE:
-# 18/4.38 at 1 bpp, 70/23.3 at 0.25 bpp, 41/11.1 at 0.5 bpp with 256x256 tiles and
+# 18/4.38 at 1 bpp, 70/23.3 at 0.25 bpp, 40/11.1 at 0.5 bpp with 256x256 tiles and
 # 32/6.93 at 0.7 bpp on the odd-size image; the thresholds leave room for the small
 # floating-point differences between instruction sets.
 # rate15_coarse: with a coarse base step (Qstep=0.01) many code-blocks are first coded at

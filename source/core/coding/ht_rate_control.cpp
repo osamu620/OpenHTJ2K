@@ -44,7 +44,9 @@
 //    class not reached yet borrows the next finer level's curve.
 // 3. ht_rd_code() codes the set that holds the code-block's best point at the estimate,
 //    and keeps its three points' exact lengths and their distortions.  A code-block left out even at a
-//    quarter of the estimate is not coded at all.
+//    quarter of the estimate is not coded at all.  While few samples are measured, the
+//    estimate is taken finer (ht_rc_state::ht_lambda()): a set coded too fine can still be
+//    moved up in step 4, one coded too coarse cannot be refined.
 // 4. Once every code-block is coded, ht_rate_control() picks every code-block's point at
 //    one threshold over all of them (PCRD optimisation, with the packet headers measured).
 //    A point above the coded set is reached by transcoding: the cleanup pass at p holds
@@ -980,16 +982,26 @@ void ht_rc_state::add_tile(j2k_tile &tile) {
       classes_.push_back(k);
       it = index.insert(std::make_pair(key, static_cast<uint16_t>(classes_.size() - 1))).first;
     }
-    block->rd->cls = it->second;
-    classes_[it->second].total += static_cast<uint64_t>(block->size.x) * block->size.y;
+    block->rd->cls      = it->second;
+    const uint64_t area = static_cast<uint64_t>(block->size.x) * block->size.y;
+    classes_[it->second].total += area;
+    total_samples_ += area;
   });
 }
 
 void ht_rc_state::fold(const j2k_codeblock *block) {
   const ht_rd_info &rd = *block->rd;
   sb_class &k          = classes_[rd.cls];
-  k.seen += static_cast<uint64_t>(block->size.x) * block->size.y;
+  const uint64_t area  = static_cast<uint64_t>(block->size.x) * block->size.y;
+  k.seen += area;
+  seen_samples_ += area;
   for (uint32_t i = 0; i < rd.nsteps; ++i) k.rate[rd.steps[i].first] += rd.steps[i].second;
+}
+
+double ht_rc_state::ht_lambda() const {
+  const double unseen =
+      total_samples_ ? 1.0 - static_cast<double>(seen_samples_) / static_cast<double>(total_samples_) : 1.0;
+  return lambda_ * std::exp2(-HT_EARLY_MARGIN * std::max(0.0, unseen));
 }
 
 void ht_rc_state::solve() {
