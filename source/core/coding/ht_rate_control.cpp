@@ -1303,7 +1303,10 @@ bool transcode(j2k_codeblock *block, uint32_t p) {
   if (!pooled) free(coded);
   if (block->num_passes != 3) return false;
 
+  // p >= 1, so the set has its SigProp and MagRef points, even when the code-block was
+  // first coded at plane 0 (a cleanup pass alone).
   rd.p_coded = static_cast<uint8_t>(p);
+  rd.refined = true;
   rd.Lcup    = block->pass_length[0];
   rd.Lsp     = info.Lsp;
   rd.Lref    = block->pass_length[2];
