@@ -55,6 +55,27 @@ the container:
   - Number of DWT decomposition levels. Valid range: 0–32. Default is **5**.
 - `Creversible=yes|no`
   - `yes` for lossless mode, `no` for lossy mode. Default is **no**.
+- `Ckernel=irrev97|rev53|irrev53`
+  - The wavelet kernel. `irrev97` (the irreversible 9/7) and `rev53` (the reversible 5/3) are
+    those of ISO/IEC 15444-1, the same as `Creversible=no` and `Creversible=yes`. `irrev53` is the
+    irreversible 5/3 of ISO/IEC 15444-2 (Part 2, Table G.4), which the codestream defines in an ATK
+    marker; Rsiz then carries the Part 2 bits 15 and 7 (whole-sample symmetric kernels). It is
+    lossy and quantized with `Qstep`, not with `Qfactor` or `-rate`. Default follows
+    `Creversible`; when both are given they must agree.
+- `Cdfs=B|H[,B|H...]` (experimental)
+  - An arbitrary decomposition (ISO/IEC 15444-2, Annex F): the direction of each DWT level,
+    finest first. `B` transforms a level in both directions; `H` transforms it horizontally only,
+    leaving one high band (HX) at that level and keeping the height for the next one. Levels past
+    the last entry repeat it, so `Cdfs=B,H` with `Clevels=5` is B,H,H,H,H. The `B` levels must
+    come before the `H` levels; vertical-only levels (`V`) are not supported yet.
+  - The codestream gets a DFS marker, a COC marker for each component that refers to it, and
+    Rsiz bits 15 and 5 (arbitrary decomposition styles). Each sub-band's step size is the base
+    step over the square root of the energy of its synthesis basis, always expounded
+    (`Qderived=yes` is refused). Not with `Qfactor`, `-rate` or `.jp2` output.
+  - Works with every kernel, both block coders, tiles and image offsets. Memory: these
+    decompositions are encoded from whole sub-band buffers instead of code-block rows, so a
+    3840x2160 4:2:2 encode peaks at about 89 MB instead of 28 MB.
+  - Example, 4:2:2 with code-blocks of 512x8: `Cdfs=B,B,H,H,H "Cblk={8,512}" Ckernel=irrev53`.
 - `Cblk=Size`
   - Code-block size. Default is **{64,64}**.
 - `Cprecincts=Size`
@@ -177,7 +198,8 @@ the container:
     decodes the passes so far; its last cut is terminated, as with one rate. On
     the images measured, each layer of a five-layer codestream is within 0.05 dB
     of a one-layer codestream at the same rate.
-  - Requires `Creversible=no` (the default); not with `Qfactor` or
+  - Requires `Creversible=no` (the default), the 9/7 and the dyadic
+    decomposition (not `Ckernel=irrev53` or `Cdfs`); not with `Qfactor` or
     `Cht_refine`. `Qstep` is the finest step size it can reach; without it,
     `-rate` uses `1/2^(bit depth + 3)`.
   - The output does not depend on the number of threads. AVX2 and AVX-512 builds
@@ -217,8 +239,9 @@ the container:
   (opacity), declared in a Channel Definition box. Components that differ
   in bit depth or signedness are listed in a Bits Per Component box.
 - `.jp2` output carries a Part 1 codestream only: the HT block coder
-  (`Cmodes=HT`, the default) and the Part 2 progression order `PRCL` are
-  refused; write HTJ2K into a `.jph` file instead.
+  (`Cmodes=HT`, the default) and the Part 2 extensions (the progression order
+  `PRCL`, `Ckernel=irrev53` and `Cdfs`) are refused; write HTJ2K into a `.jph`
+  file instead.
 
 ### Runtime
 
@@ -252,4 +275,8 @@ open_htj2k_enc -i Y.pgx,Cb.pgx,Cr.pgx -o out.jph -jph_color_space YCC
 
 # Lossless encode with 6 DWT levels and RPCL progression
 open_htj2k_enc -i input.ppm -o out.j2c Creversible=yes Clevels=6 Corder=RPCL
+
+# Part 2: 4:2:2 components, two levels in both directions and three horizontal ones,
+# 512x8 code-blocks and the irreversible 5/3
+open_htj2k_enc -i y.pgx,cb.pgx,cr.pgx -o out.j2c Cdfs=B,B,H,H,H "Cblk={8,512}" Ckernel=irrev53 Qstep=0.001
 ```

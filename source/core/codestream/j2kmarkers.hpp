@@ -181,6 +181,8 @@ class PRF_marker : public j2k_marker_io_base {
  * COD_marker
  *******************************************************************************/
 class COD_marker : public j2k_marker_io_base {
+  friend class COC_marker;  // COC_marker(Csiz, c, cod, decomposition) copies the coding style
+
  private:
   uint8_t Scod;
   uint32_t SGcod;
@@ -223,6 +225,10 @@ class COC_marker : public j2k_marker_io_base {
  public:
   COC_marker();
   COC_marker(j2c_src_memory &in, uint16_t Csiz);
+  // The coding style of cod for component c of Csiz, with `decomposition` in place of the
+  // number of decomposition levels: 0x80 | i refers to the DFS marker of index i (ISO/IEC
+  // 15444-2, Table A.9bis), whose component then takes its level count from the COD marker.
+  COC_marker(uint16_t Csiz, uint16_t c, const COD_marker &cod, uint8_t decomposition);
   uint16_t get_component_index() const;
   bool is_maximum_precincts() const;
   bool is_dfs_defined() const;    // bit 7 of SPcoc[0] set → DFS active for this component
@@ -283,6 +289,10 @@ class DFS_marker : public j2k_marker_io_base {
   uint8_t qcd_offset[33]{};
 
   explicit DFS_marker(j2c_src_memory &in);
+  // A DFS marker of index `index` (1 to 127) with one entry for each decomposition level,
+  // finest first (levels[0] is level 1).  DWT_NO is not an entry the standard defines.
+  DFS_marker(uint8_t index, const std::vector<dwt_type> &levels);
+  int write(j2c_dst_memory &dst);
   uint8_t get_index() const;
   uint8_t get_num_levels() const;
   dwt_type get_dwt_type(uint8_t level) const;          // level 1..Ids (1=finest); DWT_BIDIR if out of range
@@ -292,6 +302,9 @@ class DFS_marker : public j2k_marker_io_base {
   // components using this DFS marker; beyond this, a HONLY or VONLY level would
   // halve only one spatial dimension, which is meaningless as a resolution step.
   uint8_t get_max_safe_reduce() const;
+
+ private:
+  void compute_depths();
 };
 
 /********************************************************************************
@@ -312,6 +325,13 @@ class ATK_marker : public j2k_marker_io_base {
 
  public:
   explicit ATK_marker(j2c_src_memory &in);
+  // An irreversible whole-sample symmetric kernel (ISO/IEC 15444-2, Annex G) of index `index`
+  // (2 to 255): scaling factor K, minit 0, one lifting coefficient a step, alpha[s] for lifting
+  // step s = 0 to NLS - 1 as Annex G numbers them, with 32-bit floating-point parameters and
+  // whole-sample symmetric boundary extension.  write() signals the steps from s = NLS - 1 down
+  // to s = 0 (see ATK_marker::write()).
+  ATK_marker(uint8_t index, float K, const std::vector<float> &alpha);
+  int write(j2c_dst_memory &dst);
   uint8_t get_index() const;
   bool is_reversible() const;
   float get_Katk() const;
@@ -329,12 +349,20 @@ class QCD_marker : public j2k_marker_io_base {
   uint8_t Sqcd;
   std::vector<uint16_t> SPqcd;
   bool is_reversible{};
+  // ceil(n_b) of each step size's sub-band when built for a DFS structure (n_b in halves at its
+  // one-direction levels, ISO/IEC 15444-2 Table F.2); empty for the dyadic decomposition.
+  std::vector<uint8_t> band_levels;
 
  public:
   explicit QCD_marker(j2c_src_memory &in);
+  // transformation: 0 the 9/7, 1 the reversible 5/3, 2 or more an ATK index, which this encoder
+  // uses for the irreversible 5/3 (ISO/IEC 15444-2, Table G.4).  dfs: the direction of each
+  // decomposition level, finest first (ISO/IEC 15444-2, Annex F), or nullptr for the dyadic
+  // decomposition; with it there is one step size for each sub-band of that structure.
   QCD_marker(uint8_t number_of_guardbits, uint8_t dwt_levels, uint8_t transformation, bool is_derived,
              uint8_t RI, uint8_t use_ycc, double basestep = 1.0 / 256.0, uint8_t qfactor = 0xFF,
-             const open_htj2k::visual_weighting_params &vp = {});
+             const open_htj2k::visual_weighting_params &vp = {},
+             const std::vector<dwt_type> *dfs              = nullptr);
   int write(j2c_dst_memory &dst);
   uint8_t get_quantization_style() const;
   uint8_t get_exponents(uint8_t nb);
@@ -357,6 +385,7 @@ class QCC_marker : public j2k_marker_io_base {
   uint8_t Sqcc;
   std::vector<uint16_t> SPqcc;
   bool is_reversible;
+  std::vector<uint8_t> band_levels;  // as QCD_marker::band_levels
 
  public:
   // (sub_x, sub_y) are this component's SIZ sub-sampling factors (XRsiz, YRsiz);

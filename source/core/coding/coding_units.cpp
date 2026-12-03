@@ -362,6 +362,10 @@ class ThreadPool;
 // Sink context for one fdwt_2d_state level.
 struct fdwt_level_sink_ctx {
   int32_t u0;
+  // Row of a band = (absolute row of the level's input) >> row_shift: 1 for a level that
+  // splits vertically, 0 for one that transforms horizontally only (its rows all go to the
+  // HL slot below, which then holds that level's single band, and to the low-pass output).
+  int32_t row_shift = 1;
   int32_t lp_width;  // width of LP (LL/LH) output coefficients
   int32_t hp_width;  // width of HP (HL/HH) output coefficients
   sprec_t *lp_tmp;   // scratch for LP deinterleave
@@ -548,16 +552,17 @@ static inline void sink_quantize_row(const sprec_t *src, int32_t sub_row, int32_
     j2k_codeblock *block = cblks[static_cast<size_t>(cy * ncx + xi)];
     if (row_in_cblk >= static_cast<int32_t>(block->size.y)) continue;
     // Use per-block stepsize for correct per-band quantization
-    float fs = 1.0f / block->stepsize;
+    // Only the reversible 5/3 (1) is lossless: 0 is the 9/7, 2 or more an ATK kernel.
+    const bool reversible = block->transformation == 1;
+    float fs              = 1.0f / block->stepsize;
     fs /= (1 << FRACBITS);
-    if (block->transformation) fs = 1.0f;
+    if (reversible) fs = 1.0f;
     int32_t *dp      = block->sample_buf + row_in_cblk * static_cast<int32_t>(block->blksampl_stride);
     const sprec_t *s = src + xstarts[static_cast<size_t>(xi)];
     const int32_t w  = static_cast<int32_t>(block->size.x);
     // Locals, not block members: dp stores may alias them, which would stop
     // the scalar loop from vectorizing.
-    const bool reversible = block->transformation != 0;
-    uint32_t or_acc       = 0;
+    uint32_t or_acc = 0;
     {
 #if defined(__AVX2__)
       const __m256i vone      = _mm256_set1_epi32(1);
@@ -567,7 +572,7 @@ static inline void sink_quantize_row(const sprec_t *src, int32_t sub_row, int32_
       int32_t col             = 0;
       for (; col + 15 < w; col += 16) {
         __m256i v0, v1;
-        if (block->transformation) {
+        if (reversible) {
           v0 = _mm256_cvttps_epi32(_mm256_loadu_ps(s + col));
           v1 = _mm256_cvttps_epi32(_mm256_loadu_ps(s + col + 8));
         } else {
@@ -603,7 +608,7 @@ static inline void sink_quantize_row(const sprec_t *src, int32_t sub_row, int32_
       int32_t col               = 0;
       for (; col + 7 < w; col += 8) {
         int32x4_t v0, v1;
-        if (block->transformation) {
+        if (reversible) {
           v0 = vcvtq_s32_f32(vld1q_f32(s + col));
           v1 = vcvtq_s32_f32(vld1q_f32(s + col + 4));
         } else {
@@ -810,7 +815,7 @@ static void fdwt_level_sink_planes_fn(void *ctx, bool is_hp, int32_t abs_row, co
   // sink_quantize_row* calls below.
   if (c->cb_h > 0 && c->sink_quantize) {
     const int32_t band_y0 = is_hp ? c->lh_y0 : c->hl_y0;
-    const int32_t sub_row = (abs_row >> 1) - band_y0;
+    const int32_t sub_row = (abs_row >> c->row_shift) - band_y0;
     const int32_t br_curr = sub_row / c->cb_h;
     if (br_curr != c->last_stamped_br) {
       stamp_strip_pointers(c, br_curr);
@@ -820,7 +825,7 @@ static void fdwt_level_sink_planes_fn(void *ctx, bool is_hp, int32_t abs_row, co
 
   if (!is_hp) {
     // LP vertical row: HP-horiz → HL, LP-horiz → child/LL0
-    const int32_t hl_sub = (abs_row >> 1) - c->hl_y0;
+    const int32_t hl_sub = (abs_row >> c->row_shift) - c->hl_y0;
     if (c->sink_quantize) {
       if (c->use_i32)
         sink_quantize_row_i32(reinterpret_cast<const int32_t *>(hp_row), hl_sub, 0, c);
@@ -837,7 +842,7 @@ static void fdwt_level_sink_planes_fn(void *ctx, bool is_hp, int32_t abs_row, co
       // expects float in i_samples.  Convert int32 → float on this small row
       // (subsampled by 2^NL, runs ≪ once per pushed input row).
       const int32_t *lp_i  = reinterpret_cast<const int32_t *>(lp_row);
-      const int32_t ll_sub = (abs_row >> 1) - c->ll0_y0;
+      const int32_t ll_sub = (abs_row >> c->row_shift) - c->ll0_y0;
       sprec_t *ll_dst =
           c->ll0_samples + static_cast<ptrdiff_t>(ll_sub) * static_cast<ptrdiff_t>(c->ll0_stride);
       int32_t k = 0;
@@ -853,7 +858,7 @@ static void fdwt_level_sink_planes_fn(void *ctx, bool is_hp, int32_t abs_row, co
 #endif
       for (; k < c->lp_width; ++k) ll_dst[k] = static_cast<sprec_t>(lp_i[k]);
     } else if (c->lp_width > 0) {  // an empty LL band may have no buffer
-      const int32_t ll_sub = (abs_row >> 1) - c->ll0_y0;
+      const int32_t ll_sub = (abs_row >> c->row_shift) - c->ll0_y0;
       memcpy(c->ll0_samples + static_cast<ptrdiff_t>(ll_sub) * static_cast<ptrdiff_t>(c->ll0_stride),
              lp_row, static_cast<size_t>(c->lp_width) * sizeof(sprec_t));
     }
@@ -868,7 +873,7 @@ static void fdwt_level_sink_planes_fn(void *ctx, bool is_hp, int32_t abs_row, co
     }
   } else {
     // HP vertical row: LP-horiz → LH, HP-horiz → HH
-    const int32_t hp_sub = (abs_row >> 1) - c->lh_y0;
+    const int32_t hp_sub = (abs_row >> c->row_shift) - c->lh_y0;
     if (c->sink_quantize) {
       if (c->use_i32) {
         sink_quantize_row_i32(reinterpret_cast<const int32_t *>(lp_row), hp_sub, 1, c);
@@ -3971,12 +3976,23 @@ void j2k_tile_component::init_line_encode() {
     const int32_t v0 = static_cast<int32_t>(cr->get_pos0().y);
     const int32_t v1 = static_cast<int32_t>(cr->get_pos1().y);
 
+    // A level of an arbitrary decomposition (ISO/IEC 15444-2, Annex F) that transforms
+    // horizontally only has one band, HX, in place of HL, LH and HH.  The encoder writes such
+    // levels and two-dimensional ones; DWT_VERT and DWT_NO levels are refused before this.
+    const dwt_type dir = cr->transform_direction;
+    if (dir != DWT_BIDIR && dir != DWT_HORZ) {
+      open_htj2k::detail::fail(
+          "the encoder transforms decomposition levels in both directions or "
+          "horizontally only.");
+    }
+    const bool horz = (dir == DWT_HORZ);
     j2k_subband *HL = cr->access_subband(0);
-    j2k_subband *LH = cr->access_subband(1);
-    j2k_subband *HH = cr->access_subband(2);
+    j2k_subband *LH = horz ? nullptr : cr->access_subband(1);
+    j2k_subband *HH = horz ? nullptr : cr->access_subband(2);
 
-    auto *cx     = &ctxs[i];
-    cx->u0       = u0;
+    auto *cx      = &ctxs[i];
+    cx->u0        = u0;
+    cx->row_shift = horz ? 0 : 1;
     cx->lp_width = static_cast<int32_t>(ncr->get_pos1().x - ncr->get_pos0().x);
     cx->hp_width = static_cast<int32_t>(HL->get_pos1().x - HL->get_pos0().x);
 
@@ -3993,14 +4009,20 @@ void j2k_tile_component::init_line_encode() {
     cx->hl_y0      = static_cast<int32_t>(HL->get_pos0().y);
     cx->hl_h       = static_cast<int32_t>(HL->get_pos1().y - HL->get_pos0().y);
 
-    cx->lh_samples = LH->i_samples;
-    cx->lh_stride  = LH->stride;
-    cx->lh_y0      = static_cast<int32_t>(LH->get_pos0().y);
-    cx->lh_h       = static_cast<int32_t>(LH->get_pos1().y - LH->get_pos0().y);
+    if (!horz) {
+      cx->lh_samples = LH->i_samples;
+      cx->lh_stride  = LH->stride;
+      cx->lh_y0      = static_cast<int32_t>(LH->get_pos0().y);
+      cx->lh_h       = static_cast<int32_t>(LH->get_pos1().y - LH->get_pos0().y);
 
-    cx->hh_samples = HH->i_samples;
-    cx->hh_stride  = HH->stride;
-    cx->hh_y0      = static_cast<int32_t>(HH->get_pos0().y);
+      cx->hh_samples = HH->i_samples;
+      cx->hh_stride  = HH->stride;
+      cx->hh_y0      = static_cast<int32_t>(HH->get_pos0().y);
+    } else {
+      cx->lh_samples = cx->hh_samples = nullptr;
+      cx->lh_stride = cx->hh_stride = 0;
+      cx->lh_y0 = cx->lh_h = cx->hh_y0 = 0;
+    }
 
     cx->has_child   = (i > 0);
     cx->child_state = (i > 0) ? &states[i - 1] : nullptr;
@@ -4014,6 +4036,7 @@ void j2k_tile_component::init_line_encode() {
     // reversible 5/3 components, which is the only place where i_samples-as-
     // float consumers (t1_encode on subbands) are bypassed via sink_quantize.
     fdwt_2d_state_init(&states[i], u0, u1, v0, v1, xform, /*use_i32=*/false, fdwt_level_sink_fn, cx);
+    states[i].horz_only = horz;
     // Opt in to the planar horizontal fast path (taken only where the state
     // allocated plane scratch: 9/7 float or rev53 int32, even u0,
     // full-warmup width).

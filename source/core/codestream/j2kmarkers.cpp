@@ -576,6 +576,17 @@ COC_marker::COC_marker() : j2k_marker_io_base(_COC) {
   SPcoc = {0, 0, 0, 0, 0};
 }
 
+COC_marker::COC_marker(uint16_t Csiz, uint16_t c, const COD_marker &cod, uint8_t decomposition)
+    : j2k_marker_io_base(_COC),
+      Ccoc(c),
+      Scoc(static_cast<uint8_t>(cod.Scod & 0x01)),  // only the precinct bit (Table A.23)
+      SPcoc(cod.SPcod),
+      wide_ccoc_(Csiz >= 257) {
+  SPcoc[0] = decomposition;
+  Lmar     = static_cast<uint16_t>(2 + (wide_ccoc_ ? 2 : 1) + 1 + SPcoc.size());
+  is_set   = true;
+}
+
 COC_marker::COC_marker(j2c_src_memory &in, uint16_t Csiz) : j2k_marker_io_base(_COC) {
   Lmar = in.get_word();
   this->set_buf(in.get_buf_pos());
@@ -755,6 +766,47 @@ DFS_marker::DFS_marker(j2c_src_memory &in) : j2k_marker_io_base(_DFS) {
       Ddfs[lvl] = static_cast<dwt_type>((byte >> shift) & 0x3);
     }
   }
+  compute_depths();
+  is_set = true;
+}
+
+DFS_marker::DFS_marker(uint8_t index, const std::vector<dwt_type> &levels)
+    : j2k_marker_io_base(_DFS), Sdfs(index), Ids(static_cast<uint8_t>(levels.size())), Ddfs(levels) {
+  if (index < 1 || index > 127 || levels.size() > 32) {
+    open_htj2k::detail::fail("a DFS marker takes an index of 1 to 127 and at most 32 levels.");
+  }
+  for (dwt_type t : levels) {
+    if (t != DWT_BIDIR && t != DWT_HORZ && t != DWT_VERT) {
+      open_htj2k::detail::fail(
+          "a DFS level is 1 (both directions), 2 (horizontal) or 3 (vertical), not %u.",
+          static_cast<unsigned>(t));
+    }
+  }
+  // Ldfs = 5 + ceil(Idfs / 4) (ISO/IEC 15444-2, Equation A-2)
+  Lmar = static_cast<uint16_t>(5 + (Ids + 3) / 4);
+  compute_depths();
+  is_set = true;
+}
+
+int DFS_marker::write(j2c_dst_memory &dst) {
+  dst.put_word(code);
+  dst.put_word(Lmar);
+  dst.put_word(Sdfs);
+  dst.put_byte(Ids);
+  // Two bits a level, finest first, packed into bytes from the most significant bit; the last
+  // byte is padded with zero bits (Table A.25).
+  for (uint8_t b = 0; b < (Ids + 3) / 4; ++b) {
+    uint8_t byte = 0;
+    for (uint8_t j = 0; j < 4; ++j) {
+      const size_t lvl = 4U * b + j;
+      if (lvl < Ddfs.size()) byte = static_cast<uint8_t>(byte | ((Ddfs[lvl] & 0x3) << (6 - 2 * j)));
+    }
+    dst.put_byte(byte);
+  }
+  return EXIT_SUCCESS;
+}
+
+void DFS_marker::compute_depths() {
   // Precompute cumulative decomp depths: hor_depth[k]/ver_depth[k] = number of
   // horizontal/vertical splits among the k finest DWT levels.
   // DFS level 1 = finest; Ddfs[l-1] = type for DFS level l.
@@ -776,7 +828,6 @@ DFS_marker::DFS_marker(j2c_src_memory &in) : j2k_marker_io_base(_DFS) {
     dwt_type t      = Ddfs[dfs_lev - 1];
     flat            = static_cast<uint8_t>(flat + ((t == DWT_BIDIR) ? 3 : (t == DWT_NO) ? 0 : 1));
   }
-  is_set = true;
 }
 
 uint8_t DFS_marker::get_index() const { return static_cast<uint8_t>(Sdfs & 0x0F); }
@@ -836,6 +887,43 @@ ATK_marker::ATK_marker(j2c_src_memory &in) : j2k_marker_io_base(_ATK), Katk(1.0f
   is_set = true;
 }
 
+ATK_marker::ATK_marker(uint8_t index, float K, const std::vector<float> &alpha)
+    : j2k_marker_io_base(_ATK), Katk(K), Natk(static_cast<uint8_t>(alpha.size())) {
+  if (index < 2 || alpha.empty() || alpha.size() > 255) {
+    open_htj2k::detail::fail("an ATK marker takes an index of 2 to 255 and 1 to 255 lifting steps.");
+  }
+  // Satk (ISO/IEC 15444-2, Table A.28): the index in bits 0-7, Coeff_Typ 2 (32-bit floating
+  // point) in bits 8-10, Filt_Cat WS (bit 11), WT_Typ IRR (bit 12 clear), minit 0 (bit 13
+  // clear), Exten WS (bit 14).
+  Satk = static_cast<uint16_t>(index | (2U << 8) | (1U << 11) | (1U << 14));
+  // Signalled from the last step to the first (see write()); steps[] keeps that order, as the
+  // parser does.
+  for (size_t i = alpha.size(); i-- > 0;) steps.push_back(atk_step{1, alpha[i]});
+  // Latk = 5 + Natk + sizeof(Coeff_Typ) (1 + sum of LCatk) for WT_Typ IRR, Filt_Cat WS (A-4).
+  Lmar   = static_cast<uint16_t>(5 + Natk + 4 * (1 + Natk));
+  is_set = true;
+}
+
+// The lifting steps are signalled from s = NLS - 1 down to s = 0, the order in which the
+// reconstruction (G.2.2.2) applies them.  Figure A.5 of ISO/IEC 15444-2 does not number the
+// step groups; read the other way round, a WS kernel such as the irreversible 5/3 of Table G.4
+// (alpha_0 = -1/2, alpha_1 = 1/4, K = 1) would not meet the normalization of G.2.1.2.
+int ATK_marker::write(j2c_dst_memory &dst) {
+  dst.put_word(code);
+  dst.put_word(Lmar);
+  dst.put_word(Satk);
+  uint32_t bits;
+  memcpy(&bits, &Katk, sizeof(bits));
+  dst.put_dword(bits);
+  dst.put_byte(Natk);
+  for (const atk_step &st : steps) {
+    dst.put_byte(st.mk);  // LCatk: one coefficient
+    memcpy(&bits, &st.Aatk, sizeof(bits));
+    dst.put_dword(bits);
+  }
+  return EXIT_SUCCESS;
+}
+
 uint8_t ATK_marker::get_index() const { return static_cast<uint8_t>(Satk & 0x0F); }
 
 bool ATK_marker::is_reversible() const { return (Satk & 0x1000) != 0; }
@@ -893,16 +981,27 @@ static void pack_quant_step(double fval, int32_t max_exponent, uint8_t &epsilon_
 // plain-basestep path, where every w_b collapses to 1.0. Subbands are stored in
 // reverse order (LL first) and the caller has already downgraded `is_derived` when
 // a Qfactor is set.
+//
+// irrev53 selects the synthesis filters of the irreversible 5/3 (an ATK kernel, ISO/IEC
+// 15444-2 Table G.4, K = 1) for the irreversible gains instead of the 9/7's.  dfs, if not null,
+// gives the direction of each decomposition level, finest first (ISO/IEC 15444-2, Annex F): the
+// sub-bands are then those of that structure (one at a level transformed in one direction),
+// each with the gain of its separable basis, and band_levels receives ceil(n_b) for each step
+// size (n_b grows by 1/2 at such a level, Table F.2).  The visual weights are for the dyadic
+// decomposition only.
 static std::vector<uint16_t> build_quant_steps(uint8_t number_of_guardbits, uint8_t dwt_levels,
                                                bool is_reversible, bool is_derived, uint8_t RI,
                                                uint8_t use_ycc, const std::vector<double> &W_b,
                                                double w_tail, bool have_qfactor, double delta_ref,
-                                               double G_c, double qfactor_power) {
-  const size_t num_bands = static_cast<size_t>(3 * dwt_levels + 1);
+                                               double G_c, double qfactor_power, bool irrev53 = false,
+                                               const std::vector<dwt_type> *dfs  = nullptr,
+                                               std::vector<uint8_t> *band_levels = nullptr) {
+  if (dfs != nullptr && (dfs->size() != dwt_levels || have_qfactor || is_derived)) {
+    open_htj2k::detail::fail(
+        "a DFS decomposition needs one direction a level, expounded step sizes and no Qfactor.");
+  }
   std::vector<double> wmse_or_BIBO;
-  wmse_or_BIBO.reserve(num_bands);
-  std::vector<uint8_t> epsilon(num_bands, 0);
-  std::vector<uint16_t> mu(num_bands, 0);
+  wmse_or_BIBO.reserve(static_cast<size_t>(3 * dwt_levels + 1));
 
   const std::vector<double> CDF53L = {-0.125, 0.25, 0.75, 0.25, -0.125};
   const std::vector<double> CDF53H = {-0.5, 1, -0.5};  // gain is doubled(x2)
@@ -914,12 +1013,19 @@ static std::vector<uint16_t> build_quant_steps(uint8_t number_of_guardbits, uint
                                       1.205898036472720,  -0.533728236885750,
                                       -0.156446533057980, 0.033728236885750,
                                       0.053497514821622};  // gain is doubled(x2)
+  // Synthesis filters of the irreversible 5/3 with K = 1, normalized as D97SL and D97SH: the
+  // low-pass with a DC gain of 2, the high-pass doubled (a Nyquist gain of 2).
+  const std::vector<double> I53SL = {0.5, 1.0, 0.5};
+  const std::vector<double> I53SH = {-0.25, -0.5, 1.5, -0.5, -0.25};  // gain is doubled(x2)
 
   double gain_low = 0.0, gain_high = 0.0;
+  // gl[l], gh[l]: gain_low and gain_high of level l (0 is the finest): the 1-D low-pass basis
+  // after l + 1 low-pass steps and the high-pass basis after l of them.
+  std::vector<double> gl, gh;
 
   std::vector<double> L, H;
-  L = (is_reversible) ? CDF53L : D97SL;
-  H = (is_reversible) ? CDF53H : D97SH;
+  L = (is_reversible) ? CDF53L : (irrev53 ? I53SL : D97SL);
+  H = (is_reversible) ? CDF53H : (irrev53 ? I53SH : D97SH);
   std::vector<double> outL(L);
   std::vector<double> outH(H);
 
@@ -950,9 +1056,13 @@ static std::vector<uint16_t> build_quant_steps(uint8_t number_of_guardbits, uint
         gain_high *= 2.0;
       }
 
-      wmse_or_BIBO.push_back(gain_high * gain_high);  // HH
-      wmse_or_BIBO.push_back(gain_low * gain_high);   // LH
-      wmse_or_BIBO.push_back(gain_high * gain_low);   // HL
+      gl.push_back(gain_low);
+      gh.push_back(gain_high);
+      if (dfs == nullptr) {
+        wmse_or_BIBO.push_back(gain_high * gain_high);  // HH
+        wmse_or_BIBO.push_back(gain_low * gain_high);   // LH
+        wmse_or_BIBO.push_back(gain_high * gain_low);   // HL
+      }
 
       if (level + 1 >= dwt_levels || level + 1 >= exact_levels) continue;
       // Next level: convolve L with the basis upsampled by 2. The zero samples of
@@ -972,7 +1082,51 @@ static std::vector<uint16_t> build_quant_steps(uint8_t number_of_guardbits, uint
       outL.swap(tmpL);
       outH.swap(tmpH);
     }
-    wmse_or_BIBO.push_back(gain_low * gain_low);
+    if (dfs == nullptr) {
+      wmse_or_BIBO.push_back(gain_low * gain_low);
+    } else {
+      // The basis of a sub-band is the product of a horizontal and a vertical 1-D basis: the
+      // low-pass one after k low-pass steps in that direction (EL(k), 1 for none) or the
+      // high-pass one after k (EH(k)).  hd and vd count the steps each direction has taken in
+      // the finer levels.
+      auto EL     = [&gl](uint32_t k) { return (k == 0) ? 1.0 : gl[k - 1]; };
+      auto EH     = [&gh](uint32_t k) { return gh[k]; };
+      uint32_t hd = 0, vd = 0;
+      for (uint8_t level = 0; level < dwt_levels; ++level) {
+        const dwt_type t = (*dfs)[level];
+        if (t == DWT_BIDIR) {
+          wmse_or_BIBO.push_back(EH(hd) * EH(vd));      // HH
+          wmse_or_BIBO.push_back(EL(hd + 1) * EH(vd));  // LH
+          wmse_or_BIBO.push_back(EH(hd) * EL(vd + 1));  // HL
+        } else if (t == DWT_HORZ) {
+          wmse_or_BIBO.push_back(EH(hd) * EL(vd));  // HX
+        } else if (t == DWT_VERT) {
+          wmse_or_BIBO.push_back(EL(hd) * EH(vd));  // XH
+        }
+        if (t == DWT_BIDIR || t == DWT_HORZ) ++hd;
+        if (t == DWT_BIDIR || t == DWT_VERT) ++vd;
+      }
+      wmse_or_BIBO.push_back(EL(hd) * EL(vd));  // LL
+    }
+  }
+  const size_t num_bands = wmse_or_BIBO.size();
+  std::vector<uint8_t> epsilon(num_bands, 0);
+  std::vector<uint16_t> mu(num_bands, 0);
+  if (band_levels != nullptr) {
+    // ceil(n_b) of each step size, LL first and then from the coarsest level to the finest.
+    band_levels->clear();
+    if (dfs != nullptr) {
+      std::vector<uint32_t> halves(dwt_levels + 1U, 0);  // n_b in halves, after level l
+      for (uint8_t level = 0; level < dwt_levels; ++level)
+        halves[level + 1U] = halves[level] + (((*dfs)[level] == DWT_BIDIR) ? 2U : 1U);
+      band_levels->push_back(static_cast<uint8_t>((halves[dwt_levels] + 1) / 2));
+      for (uint8_t level = dwt_levels; level-- > 0;) {
+        const dwt_type t = (*dfs)[level];
+        const size_t n   = (t == DWT_BIDIR) ? 3 : (t == DWT_NO) ? 0 : 1;
+        for (size_t i = 0; i < n; ++i)
+          band_levels->push_back(static_cast<uint8_t>((halves[level + 1U] + 1) / 2));
+      }
+    }
   }
 
   // construct epsilon and mu
@@ -1101,7 +1255,7 @@ QCD_marker::QCD_marker(j2c_src_memory &in) : j2k_marker_io_base(_QCD), Sqcd(0) {
 
 QCD_marker::QCD_marker(uint8_t number_of_guardbits, uint8_t dwt_levels, uint8_t transformation,
                        bool is_derived, uint8_t RI, uint8_t use_ycc, double basestep, uint8_t qfactor,
-                       const open_htj2k::visual_weighting_params &vp)
+                       const open_htj2k::visual_weighting_params &vp, const std::vector<dwt_type> *dfs)
     : j2k_marker_io_base(_QCD), Sqcd(0), is_reversible(transformation == 1) {
   if (is_derived && qfactor != 0xFF) {
     is_derived = false;
@@ -1140,8 +1294,13 @@ QCD_marker::QCD_marker(uint8_t number_of_guardbits, uint8_t dwt_levels, uint8_t 
     G_c                                  = open_htj2k::color_gain(ct, 0);
   }
 
-  SPqcd  = build_quant_steps(number_of_guardbits, dwt_levels, is_reversible, is_derived, RI, use_ycc, W_b,
-                             /*w_tail=*/1.0, have_qfactor, delta_ref, G_c, qfactor_power);
+  SPqcd = build_quant_steps(number_of_guardbits, dwt_levels, is_reversible, is_derived, RI, use_ycc, W_b,
+                            /*w_tail=*/1.0, have_qfactor, delta_ref, G_c, qfactor_power,
+                            transformation >= 2, dfs, &band_levels);
+  // One byte a step size without quantization, two with; a DFS structure has fewer of them.
+  if (!is_derived) {
+    Lmar = static_cast<uint16_t>(3 + (is_reversible ? 1 : 2) * SPqcd.size());
+  }
   is_set = true;
 }
 
@@ -1199,8 +1358,11 @@ uint8_t QCD_marker::get_number_of_guardbits() const { return static_cast<uint8_t
 // finest (n_b = 1); the derived style signals the LL one, from which epsilon_b = epsilon_LL -
 // NL + n_b (E-5).  The encoder signals the bound of the coded data instead (encoder.cpp); this
 // one holds whatever the code-blocks carry.
+//
+// band_levels, if not empty, gives ceil(n_b) of each step size's sub-band instead (a DFS structure,
+// where n_b is a multiple of 1/2: ISO/IEC 15444-15, 8.7.3 NOTE 2).
 static uint8_t quantization_MAGB(uint8_t qstyle, uint8_t guard_bits, const std::vector<uint16_t> &SP,
-                                 uint8_t NL, bool reversible) {
+                                 uint8_t NL, bool reversible, const std::vector<uint8_t> &band_levels) {
   int32_t B = 0;
   for (size_t i = 0; i < SP.size(); ++i) {
     const int32_t eps = (qstyle == 0) ? (SP[i] >> 3) : (SP[i] >> 11);
@@ -1210,7 +1372,9 @@ static uint8_t quantization_MAGB(uint8_t qstyle, uint8_t guard_bits, const std::
     } else if (qstyle == 1) {
       B = std::max(B, Mb - NL + 1);  // the same for every sub-band
     } else {
-      const int32_t nb = (i == 0) ? NL : NL - static_cast<int32_t>((i - 1) / 3);
+      const int32_t nb = (i < band_levels.size()) ? band_levels[i]
+                         : (i == 0)               ? NL
+                                                  : NL - static_cast<int32_t>((i - 1) / 3);
       B                = std::max(B, Mb - nb + 1);
     }
   }
@@ -1218,7 +1382,8 @@ static uint8_t quantization_MAGB(uint8_t qstyle, uint8_t guard_bits, const std::
 }
 
 uint8_t QCD_marker::get_MAGB(uint8_t NL) const {
-  return quantization_MAGB(get_quantization_style(), get_number_of_guardbits(), SPqcd, NL, is_reversible);
+  return quantization_MAGB(get_quantization_style(), get_number_of_guardbits(), SPqcd, NL, is_reversible,
+                           band_levels);
 }
 
 /********************************************************************************
@@ -1286,7 +1451,7 @@ QCC_marker::QCC_marker(uint16_t Csiz, uint16_t c, uint8_t number_of_guardbits, u
   const double w_tail = open_htj2k::chroma_tail_weight(vp, chroma_format, sub_x, sub_y);
   SPqcc  = build_quant_steps(number_of_guardbits, dwt_levels, is_reversible, is_derived, RI, use_ycc, W_b,
                              w_tail,
-                             /*have_qfactor=*/true, delta_ref, G_c, qfactor_power);
+                             /*have_qfactor=*/true, delta_ref, G_c, qfactor_power, transformation >= 2);
   is_set = true;
 }
 
@@ -1335,14 +1500,16 @@ QCC_marker::QCC_marker(uint16_t Csiz, uint16_t c, const QCD_marker &qcd)
       Cqcc(c),
       Sqcc(qcd.Sqcd),
       SPqcc(qcd.SPqcd),
-      is_reversible(qcd.is_reversible) {
+      is_reversible(qcd.is_reversible),
+      band_levels(qcd.band_levels) {
   // Lqcc is Lqcd plus the component index: one byte, or two with 257 or more components.
   Lmar   = static_cast<uint16_t>(qcd.Lmar + 1 + (max_components >= 257 ? 1 : 0));
   is_set = true;
 }
 
 uint8_t QCC_marker::get_MAGB(uint8_t NL) const {
-  return quantization_MAGB(get_quantization_style(), get_number_of_guardbits(), SPqcc, NL, is_reversible);
+  return quantization_MAGB(get_quantization_style(), get_number_of_guardbits(), SPqcc, NL, is_reversible,
+                           band_levels);
 }
 
 int QCC_marker::write(j2c_dst_memory &dst) {
@@ -1891,6 +2058,9 @@ void j2k_main_header::flush(j2c_dst_memory &buf) {
   if (CPF != nullptr) {
     CPF->write(buf);
   }
+  // ISO/IEC 15444-2 markers the COD and COC markers refer to by index.
+  for (auto &d : DFS) d->write(buf);
+  for (auto &a : ATK) a->write(buf);
   COD->write(buf);
   if (!COC.empty()) {
     for (size_t i = 0; i < COC.size(); ++i) {

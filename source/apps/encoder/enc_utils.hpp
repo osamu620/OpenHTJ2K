@@ -74,6 +74,15 @@ void print_help(char *cmd) {
       "Clevels=Int:\n  Number of DWT decomposition.\n  Valid range for number of DWT levels is from 0 to "
       "32 (Default is 5.)\n");
   printf("Creversible=yes or no:\n  yes for lossless mode, no for lossy mode. Default is no.\n");
+  printf(
+      "Ckernel=irrev97, rev53 or irrev53:\n  Wavelet kernel: irrev97 (as Creversible=no), rev53 (as "
+      "Creversible=yes), or\n  irrev53, the irreversible 5/3 of ISO/IEC 15444-2 (Part 2), signalled in an "
+      "ATK marker.\n  Default follows Creversible.\n");
+  printf(
+      "Cdfs=B,H,...  (EXPERIMENTAL)\n"
+      "  ISO/IEC 15444-2 (Part 2) arbitrary decomposition (DFS marker): the direction of each DWT\n"
+      "  level, finest first: B both directions, H horizontally only. Levels past the last entry\n"
+      "  repeat it; B levels come before H levels. E.g. Cdfs=B,B,H,H,H. Default: B at every level.\n");
   printf("Cblk=Size:\n  Code-block size.\n  Default is {64,64}]\n");
   printf("Cprecincts=Size:\n  Precinct size. Shall be power of two.\n");
   printf("Cycc=yes or no:\n  yes to use RGB->YCbCr color space conversion.\n");
@@ -237,6 +246,11 @@ class j2k_argset {
   bool csf_chroma_reuse_luma;  // A/B: luminance CSF shape for Cb/Cr components
   uint8_t qweights;            // Qfactor weights: 0 = visual (guideline), 1 = flat
   uint8_t qscale;              // Qfactor scale: 0 = guideline, 1 = precision-scaled
+  // EXPERIMENTAL: ISO/IEC 15444-2 DFS levels (1 both directions, 2 horizontal, 3 vertical),
+  // finest first; empty = dyadic.
+  std::vector<uint8_t> dfs_levels{};
+  int kernel            = -1;     // Ckernel: -1 unset, else the cod_params::transformation value
+  bool reversible_given = false;  // Creversible appeared
 
   static void get_coordinate(const std::string &param_name, std::string &arg, element_siz_local &dims) {
     size_t pos0, pos1;
@@ -598,6 +612,44 @@ class j2k_argset {
         param = arg.substr(1, pos0 - 1);
         if (param == "reversible") {
           get_yn(param, arg, transformation);
+          reversible_given = true;
+        } else if (param == "kernel") {
+          const std::string val = arg.substr(arg.find_first_of('=') + 1);
+          if (val == "irrev97") {
+            kernel = 0;
+          } else if (val == "rev53") {
+            kernel = 1;
+          } else if (val == "irrev53") {
+            kernel = 2;
+          } else {
+            printf("ERROR: unknown Ckernel '%s' (use irrev97|rev53|irrev53)\n", val.c_str());
+            exit(EXIT_FAILURE);
+          }
+        } else if (param == "dfs") {
+          // Comma-separated directions, finest level first.
+          const std::string val = arg.substr(arg.find_first_of('=') + 1);
+          dfs_levels.clear();
+          size_t pos = 0;
+          while (true) {
+            const size_t comma      = val.find(',', pos);
+            const std::string token = val.substr(pos, (comma == std::string::npos) ? comma : comma - pos);
+            if (token == "B" || token == "b") {
+              dfs_levels.push_back(1);
+            } else if (token == "H" || token == "h") {
+              dfs_levels.push_back(2);
+            } else if (token == "V" || token == "v") {
+              dfs_levels.push_back(3);
+            } else {
+              printf("ERROR: unknown Cdfs entry '%s' (use B or H, comma-separated)\n", token.c_str());
+              exit(EXIT_FAILURE);
+            }
+            if (dfs_levels.size() > 32) {
+              printf("ERROR: Cdfs takes at most 32 levels.\n");
+              exit(EXIT_FAILURE);
+            }
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+          }
         } else if (param == "ycc") {
           get_yn(param, arg, use_ycc);
         } else if (param == "levels") {
@@ -823,6 +875,16 @@ class j2k_argset {
       } else {
       }
     }
+    // Ckernel names the wavelet; with Creversible as well, the two shall agree.
+    if (kernel >= 0) {
+      if (reversible_given && (transformation == 1) != (kernel == 1)) {
+        printf("ERROR: Ckernel=%s contradicts Creversible=%s.\n",
+               kernel == 0 ? "irrev97" : (kernel == 1 ? "rev53" : "irrev53"),
+               transformation ? "yes" : "no");
+        exit(EXIT_FAILURE);
+      }
+      transformation = static_cast<uint8_t>(kernel);
+    }
   }
 
   void get_help(int argc, char *argv[]) {
@@ -837,6 +899,7 @@ class j2k_argset {
   OPENHTJ2K_NODISCARD element_siz_local get_origin() const { return origin; }
   OPENHTJ2K_NODISCARD element_siz_local get_tile_origin() const { return tile_origin; }
   OPENHTJ2K_NODISCARD uint8_t get_transformation() const { return transformation; }
+  OPENHTJ2K_NODISCARD const std::vector<uint8_t> &get_dfs_levels() const { return dfs_levels; }
   OPENHTJ2K_NODISCARD uint8_t get_ycc() const { return use_ycc; }
   OPENHTJ2K_NODISCARD uint8_t get_dwt_levels() const { return dwt_levels; }
   element_siz_local get_cblk_size() { return cblksize; }
