@@ -1374,8 +1374,12 @@ static void rc_flush(j2k_tile::EncodePoolCtx *epc, size_t upto) {
 #endif
   for (size_t i = 0; i < upto; ++i) epc->rc->fold(epc->rc_pending[i].block);
   epc->rc->solve();
-  const double lam = epc->rc->lambda();
-  for (size_t i = 0; i < upto; ++i) epc->rc_pending[i].block->rd->lambda = lam;
+  const double lam    = epc->rc->lambda();
+  const double lam_ht = epc->rc->ht_lambda();  // finer while few samples are measured
+  for (size_t i = 0; i < upto; ++i) {
+    j2k_codeblock *block = epc->rc_pending[i].block;
+    block->rd->lambda    = (block->Cmodes & HT) ? lam_ht : lam;
+  }
 #ifdef OPENHTJ2K_THREAD
   if (pool && pool->num_threads() > 1) {
     for (size_t i = 0; i < upto; ++i) {
