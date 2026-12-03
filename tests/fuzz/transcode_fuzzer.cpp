@@ -6,8 +6,11 @@
 //        bit3 JPH output, bits4-5 colour space of the JPH file, bit6 2 threads,
 //        bit7 input given with padding
 //   o1   HTJ2K -> Part 1: bit0 layers merge, bit1 take o2 as the code-block style
+//        both directions: bits2-4 progression order (0 the input's, 1-5 LRCP, RLCP, RPCL, PCRL,
+//        CPRL, 6 and 7 values outside the enumeration, which must be refused), bit5 drop_profile
 //   o2   code-block style for HTJ2K -> Part 1
-//   o3   bit0 decode the output, bit1 transcode the output back, bit2 decode that too
+//   o3   bit0 decode the output, bit1 transcode the output back, bit2 decode that too,
+//        bit3 transcode back in the order of o1 too
 #include <cstdint>
 #include <exception>
 #include <vector>
@@ -19,6 +22,19 @@ using namespace open_htj2k;
 
 namespace {
 const size_t kOptions = 4;
+
+transcode_progression progression_of(uint8_t o1) {
+  switch ((o1 >> 2) & 7) {
+    case 0:
+      return transcode_progression::input;
+    case 6:
+      return static_cast<transcode_progression>(5);  // PRCL (Part 2): not an option, refused
+    case 7:
+      return static_cast<transcode_progression>(-2);  // not a progression order, refused
+    default:
+      return static_cast<transcode_progression>(((o1 >> 2) & 7) - 1);
+  }
+}
 }  // namespace
 
 extern "C" int LLVMFuzzerInitialize(int *, char ***) {
@@ -51,7 +67,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     // the transcoder has checks of its own: go on
   }
 
-  bool to_part1 = false;
+  const transcode_progression order = progression_of(o1);
+  const bool drop_profile           = (o1 & 0x20) != 0;
+  uint64_t dropped_profile          = 0;
+  bool to_part1                     = false;
   try {
     to_part1 = transcode_input_is_htj2k(in.data(), len);
   } catch (std::exception &) {
@@ -64,7 +83,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       o.input_padded = padded;
       o.layers       = (o1 & 1) ? transcode_layers::merge : transcode_layers::keep;
       if (o1 & 2) o.code_block_style = o2;
-      o.num_threads = (o0 & 0x40) ? 2 : 1;
+      o.num_threads     = (o0 & 0x40) ? 2 : 1;
+      o.progression     = order;
+      o.drop_profile    = drop_profile;
+      o.dropped_profile = &dropped_profile;
       transcode_htj2k_to_part1(in.data(), len, out, o);
     } else {
       transcode_options o;
@@ -76,22 +98,33 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       o.jph_colour_space = static_cast<transcode_colour_space>(((o0 >> 4) & 3) % 3);
       o.num_threads      = (o0 & 0x40) ? 2 : 1;
       o.stats            = &stats;
+      o.progression      = order;
+      o.drop_profile     = drop_profile;
+      o.dropped_profile  = &dropped_profile;
       transcode_part1_to_htj2k(in.data(), len, out, o);
       fuzz::use(stats.blocks + stats.full + stats.coarser + stats.partial + stats.refined);
     }
   } catch (std::exception &) {
     return 0;
   }
+  fuzz::use(dropped_profile);
   if (out.empty()) return 0;
   if (o3 & 1) fuzz::decode_result(out.data(), out.size());
   if (o3 & 2) {
     // Back again.  (A JPH file from Part 1 -> HTJ2K reads as HTJ2K.)
     try {
       std::vector<uint8_t> back;
+      const transcode_progression back_order = (o3 & 8) ? order : transcode_progression::input;
       if (transcode_input_is_htj2k(out.data(), out.size())) {
-        transcode_htj2k_to_part1(out.data(), out.size(), back);
+        transcode_to_part1_options b;
+        b.progression  = back_order;
+        b.drop_profile = drop_profile;
+        transcode_htj2k_to_part1(out.data(), out.size(), back, b);
       } else {
-        transcode_part1_to_htj2k(out.data(), out.size(), back);
+        transcode_options b;
+        b.progression  = back_order;
+        b.drop_profile = drop_profile;
+        transcode_part1_to_htj2k(out.data(), out.size(), back, b);
       }
       if ((o3 & 4) && !back.empty()) fuzz::decode_result(back.data(), back.size());
     } catch (std::exception &) {

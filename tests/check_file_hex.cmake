@@ -1,17 +1,19 @@
 # Fails unless FILE contains each byte sequence of HEX, a semicolon-separated
-# list of hexadecimal strings (two digits per byte).
-# Invoked via: cmake -DFILE=<path> "-DHEX=<hex>[;<hex>...]" -P check_file_hex.cmake
+# list of hexadecimal strings (two digits per byte), and, when NOHEX is given,
+# none of the byte sequences of NOHEX.
+# Invoked via: cmake -DFILE=<path> "-DHEX=<hex>[;<hex>...]" ["-DNOHEX=<hex>[;<hex>...]"] -P check_file_hex.cmake
 if(NOT EXISTS "${FILE}")
   message(FATAL_ERROR "${FILE} does not exist")
 endif()
 file(READ "${FILE}" _hex HEX)
-foreach(_seq IN LISTS HEX)
-  string(TOLOWER "${_seq}" _seq)
-  # Only matches that start on a byte boundary count.
+
+# Sets ${out} to TRUE if ${seq} occurs in _hex at a byte boundary.
+function(_contains seq out)
+  string(TOLOWER "${seq}" seq)
   set(_rest "${_hex}")
   set(_found FALSE)
   while(NOT _found)
-    string(FIND "${_rest}" "${_seq}" _pos)
+    string(FIND "${_rest}" "${seq}" _pos)
     if(_pos EQUAL -1)
       break()
     endif()
@@ -24,8 +26,19 @@ foreach(_seq IN LISTS HEX)
       string(SUBSTRING "${_rest}" ${_next} -1 _rest)
     endif()
   endwhile()
+  set(${out} ${_found} PARENT_SCOPE)
+endfunction()
+
+foreach(_seq IN LISTS HEX)
+  _contains("${_seq}" _found)
   if(NOT _found)
     message(FATAL_ERROR "${FILE} does not contain the bytes ${_seq}")
+  endif()
+endforeach()
+foreach(_seq IN LISTS NOHEX)
+  _contains("${_seq}" _found)
+  if(_found)
+    message(FATAL_ERROR "${FILE} contains the bytes ${_seq}")
   endif()
 endforeach()
 message(STATUS "${FILE}: all byte sequences found")

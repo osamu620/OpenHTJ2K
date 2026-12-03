@@ -191,6 +191,129 @@ if(TARGET open_htj2k_transcode)
   tc_add(layers_bad_value_refused INPUT ${CONFORMANCE_DATA_DIR}/p0_02.j2k MODE reject
          TRANS_ARGS "-layers@@all" PATTERN "merge or keep")
 
+  # -order: the progression order of the output.  The decode must be that of the input, in each order,
+  # with the layers kept (a stream of the encoder, Rsiz 0, in LRCP with precincts), and from inputs with
+  # POC (p0_15, Profile 0), PPM (p1_05, Profile 1) and an HTJ2K input (CPF: Profile 0), whose profiles
+  # set no order, so they are kept; and from an input with a profile that may (2k digital cinema, Rsiz
+  # 3: rsiz_cinema2k is p0_09 with Rsiz set to 3), with -drop_profile.
+  foreach(_o RLCP RPCL PCRL CPRL)
+    tc_add(order_${_o} ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Cprecincts={64,64},{32,32}@@-rate@@0.1,0.3,0.6,1.2"
+           TRANS_ARGS "-layers@@keep@@-order@@${_o}")
+  endforeach()
+  set(_tc_data ${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
+  tc_add(order_poc_p0_15 INPUT ${CONFORMANCE_DATA_DIR}/p0_15.j2k TRANS_ARGS "-layers@@keep@@-order@@CPRL")
+  tc_add(order_ppm_p1_05 INPUT ${CONFORMANCE_DATA_DIR}/p1_05.j2k TRANS_ARGS "-layers@@keep@@-order@@PCRL")
+  tc_add(order_to_part1  INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_08_b16.j2k TRANS_ARGS "-order@@RPCL")
+  tc_add(order_drop_profile INPUT ${_tc_data}/rsiz_cinema2k.j2k TRANS_ARGS "-order@@RPCL@@-drop_profile")
+  # A profile other than Profile 0 or 1 may require an order of its own: refused without -drop_profile,
+  # in both directions (rsiz_cinema2k_ht is the HTJ2K transcode of rsiz_cinema2k: CPF 4); and
+  # -drop_profile alone is an error.
+  tc_add(order_profile_refused INPUT ${_tc_data}/rsiz_cinema2k.j2k MODE reject
+         TRANS_ARGS "-order@@RPCL" PATTERN "declares a profile.*-drop_profile")
+  tc_add(order_profile_refused_ht INPUT ${_tc_data}/rsiz_cinema2k_ht.j2c MODE reject
+         TRANS_ARGS "-order@@RPCL" PATTERN "declares a profile.*-drop_profile")
+  tc_add(order_drop_profile_alone INPUT ${CONFORMANCE_DATA_DIR}/p0_01.j2k MODE reject
+         TRANS_ARGS "-drop_profile" PATTERN "goes with -order")
+  tc_add(order_bad_value INPUT ${CONFORMANCE_DATA_DIR}/p0_09.j2k MODE reject
+         TRANS_ARGS "-order@@PRCL" PATTERN "LRCP, RLCP, RPCL, PCRL or CPRL")
+  # The header.  p1_04 (Profile 1, LRCP) in RPCL: COD order 2, CPF 3 (Profile 1 kept); in its own
+  # order: CPF 3.  ds0_ht_01 (CPF: Profile 0) in RPCL goes to Part 1 with Rsiz 1 (Profile 0 kept).
+  # rsiz_cinema2k in RPCL with -drop_profile: CPF 1 (no profile); rsiz_cinema2k_ht to Part 1: Rsiz 0.
+  # An optional fifth argument lists bytes the output must not contain.
+  function(tc_order_header name input args hex)
+    add_test(NAME tc_${name} COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
+             -DINPUT=${input} -DWORK=${_tc_work}/${name} "-DTRANS_ARGS=${args}"
+             "-DHEX=${hex}" "-DNOHEX=${ARGV4}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_markers.cmake)
+    set_tests_properties(tc_${name} PROPERTIES LABELS transcoder)
+  endfunction()
+  tc_order_header(order_header_profile1 ${CONFORMANCE_DATA_DIR}/p1_04.j2k "-order@@RPCL"
+                  "ff52000c00020001000304044000;ff5900040003")
+  tc_order_header(order_header_same ${CONFORMANCE_DATA_DIR}/p1_04.j2k "-order@@LRCP"
+                  "ff52000c00000001000304044000;ff5900040003")
+  tc_order_header(order_header_to_part1 ${CONFORMANCE_DATA_DIR}/ds0_ht_01_b11.j2k "-order@@RPCL"
+                  "ff5100290001;ff52001001020001")
+  tc_order_header(order_header_drop ${_tc_data}/rsiz_cinema2k.j2k "-order@@RPCL@@-drop_profile"
+                  "ff52000c00020001000504044000;ff5900040001")
+  tc_order_header(order_header_drop_to_part1 ${_tc_data}/rsiz_cinema2k_ht.j2c "-order@@RPCL@@-drop_profile"
+                  "ff5100290000;ff52000c00020001000504040000")
+  # The transcoder says when -drop_profile dropped a profile (rsiz_cinema2k in RPCL, either direction),
+  # and not when it kept one (p1_04, Profile 1) or the order did not change (rsiz_cinema2k in LRCP).
+  function(tc_order_warning name input args regex property)
+    string(REPLACE "@@" ";" _args "${args}")
+    add_test(NAME tc_${name} COMMAND $<TARGET_FILE:open_htj2k_transcode> -i ${input}
+             -o ${CMAKE_CURRENT_BINARY_DIR}/tc_${name}.out ${_args})
+    set_tests_properties(tc_${name} PROPERTIES LABELS transcoder ${property} "${regex}")
+  endfunction()
+  set(_tc_dropped "WARNING: the input's profile \\(Rsiz 0x0003\\) was dropped")
+  tc_order_warning(order_drop_warning ${_tc_data}/rsiz_cinema2k.j2k "-order@@RPCL@@-drop_profile"
+                   "${_tc_dropped}" PASS_REGULAR_EXPRESSION)
+  tc_order_warning(order_drop_warning_ht ${_tc_data}/rsiz_cinema2k_ht.j2c "-order@@RPCL@@-drop_profile"
+                   "${_tc_dropped}" PASS_REGULAR_EXPRESSION)
+  tc_order_warning(order_no_warning_profile1 ${CONFORMANCE_DATA_DIR}/p1_04.j2k "-order@@RPCL@@-drop_profile"
+                   "was dropped" FAIL_REGULAR_EXPRESSION)
+  tc_order_warning(order_no_warning_same ${_tc_data}/rsiz_cinema2k.j2k "-order@@LRCP@@-drop_profile"
+                   "was dropped" FAIL_REGULAR_EXPRESSION)
+  # Files: -order in each file case (JP2 to JPH and to a codestream, a codestream to JPH, JPH to a Part 1
+  # codestream); the decode is that of the input.  order_boxes.jp2 is p0_09 in a JP2 file with a colour,
+  # a resolution and an XML box before the codestream and a UUID box after it: in RPCL its JPH output
+  # keeps each of those boxes as it was, around a codestream in RPCL, under a 'jph ' file type box.
+  set(_tc_layers "Cmodes=0@@Cprecincts={64,64},{32,32}@@-rate@@0.1,0.3,0.6,1.2")
+  tc_add(order_file_jp2_to_jph ENC_IN ${_K} ENC_ARGS "${_tc_layers}" ENC_EXT jp2 OUT_EXT jph
+         TRANS_ARGS "-layers@@keep@@-order@@RPCL")
+  tc_add(order_file_jp2_to_codestream ENC_IN ${_K} ENC_ARGS "${_tc_layers}" ENC_EXT jp2
+         TRANS_ARGS "-layers@@keep@@-order@@PCRL")
+  tc_add(order_file_raw_to_jph ENC_IN ${_K} ENC_ARGS "${_tc_layers}" OUT_EXT jph TRANS_ARGS "-order@@CPRL")
+  tc_add(order_file_jph_to_part1 ENC_IN ${_K} ENC_ARGS "Qfactor=80@@Cprecincts={64,64},{32,32}" ENC_EXT jph
+         TRANS_ARGS "-order@@RPCL")
+  tc_add(order_file_boxes INPUT ${_tc_data}/order_boxes.jp2 OUT_EXT jph TRANS_ARGS "-order@@RPCL")
+  add_test(NAME tc_order_file_boxes_header COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
+           -DINPUT=${_tc_data}/order_boxes.jp2 -DWORK=${_tc_work}/order_file_boxes_header -DOUT_EXT=jph
+           "-DTRANS_ARGS=-order@@RPCL"
+           "-DHEX=00000014667479706a706820000000006a706820;0000000f636f6c720100000000001100;0000001a72657320;00000025786d6c203c6f726465722d746573743e6b6570743c2f6f726465722d746573743e;0000002c75756964000102030405060708090a0b0c0d0e0f;ff52000c00020001000504044000"
+           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_markers.cmake)
+  set_tests_properties(tc_order_file_boxes_header PROPERTIES LABELS transcoder)
+  # -order with -partial drop and keep, whose output does not decode as the input: the output with
+  # -order must decode as the output without it, and taken back to Part 1 in that output's order (LRCP,
+  # the encoder's) be the same bytes (tests/transcoder_order_same.cmake).  The input is a lossy stream of
+  # the encoder with four layers, in which about half the code-blocks are cut part-way through a
+  # bit-plane; the default, refine, is covered by the tests above.
+  function(tc_order_same name trans_args order)
+    add_test(NAME tc_${name} COMMAND ${CMAKE_COMMAND} -DDEC=$<TARGET_FILE:open_htj2k_dec>
+             -DTRANS=$<TARGET_FILE:open_htj2k_transcode> -DENC=$<TARGET_FILE:open_htj2k_enc> -DENC_IN=${_K}
+             "-DENC_ARGS=${_tc_layers}" "-DTRANS_ARGS=${trans_args}" -DORDER=${order} -DBACK_ORDER=LRCP
+             -DWORK=${_tc_work}/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_order_same.cmake)
+    set_tests_properties(tc_${name} PROPERTIES LABELS transcoder)
+  endfunction()
+  tc_order_same(order_partial_drop "-partial@@drop" RPCL)
+  tc_order_same(order_partial_keep "-partial@@keep" PCRL)
+  tc_order_same(order_partial_refine_layers "-partial@@refine@@-layers@@keep" CPRL)
+  # A PRF marker segment declares a profile of 4096 or above, which may require an order of its own:
+  # prf_part1.j2k is p0_09 with a PRF (profile 4096) after SIZ, prf_ht.j2c the HTJ2K transcode of p0_09
+  # with one after CAP.  -order is refused without -drop_profile; with it the order changes, the
+  # transcoder warns, and the output has no PRF, as without -order (the transcoder writes none) and no
+  # profile in CPF or Rsiz.  The input's own order (LRCP) is no change: no refusal, no warning.
+  tc_add(order_prf_refused INPUT ${_tc_data}/prf_part1.j2k MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "PRF profile 4096.*-drop_profile")
+  tc_add(order_prf_refused_ht INPUT ${_tc_data}/prf_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "PRF profile 4096.*-drop_profile")
+  tc_add(order_prf_drop INPUT ${_tc_data}/prf_part1.j2k TRANS_ARGS "-order@@RPCL@@-drop_profile")
+  tc_add(order_prf_drop_ht INPUT ${_tc_data}/prf_ht.j2c TRANS_ARGS "-order@@RPCL@@-drop_profile")
+  tc_order_warning(order_prf_warning ${_tc_data}/prf_part1.j2k "-order@@RPCL@@-drop_profile"
+                   "WARNING: the input's profile \\(PRF profile 4096\\) was dropped" PASS_REGULAR_EXPRESSION)
+  tc_order_warning(order_prf_same ${_tc_data}/prf_part1.j2k "-order@@LRCP" "was dropped|ERROR"
+                   FAIL_REGULAR_EXPRESSION)
+  tc_order_header(order_header_prf ${_tc_data}/prf_part1.j2k "-order@@RPCL@@-drop_profile"
+                  "ff52000c00020001000504044000;ff5900040001" "ff5600040001")
+  tc_order_header(order_header_prf_to_part1 ${_tc_data}/prf_ht.j2c "-order@@RPCL@@-drop_profile"
+                  "ff5100290000;ff52000c00020001000504040000" "ff5600040001")
+  tc_order_header(order_header_prf_default ${_tc_data}/prf_part1.j2k "" "ff5900040001" "ff5600040001")
+  # A COD in a tile-part header takes the order too: marker_coc_tile_cod has a COD in the main header
+  # and in tile 1's header, both LRCP and alike.  In RPCL the decode is that of the input, and no COD
+  # is left in LRCP.
+  tc_add(order_tile_cod INPUT ${_tc_data}/marker_coc_tile_cod.j2c TRANS_ARGS "-order@@RPCL")
+  tc_order_header(order_header_tile_cod ${_tc_data}/marker_coc_tile_cod.j2c "-order@@RPCL"
+                  "ff52000c06020001" "ff52000c06000001")
+
   # JP2 input, JPH output.
   tc_add(file_jp2_to_codestream ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@1" ENC_EXT jp2)
   tc_add(file_jp2_to_jph        ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@1" ENC_EXT jp2 OUT_EXT jph)
