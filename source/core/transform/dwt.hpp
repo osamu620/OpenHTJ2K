@@ -856,7 +856,11 @@ struct fdwt_2d_state {
   int32_t stride;            // round_up(u1-u0, SIMD_PADDING)
   int32_t horiz_left;        // horizontal-DWT left PSE length
   int32_t horiz_right;       // horizontal-DWT right PSE length
-  uint8_t transformation;    // 0 = irrev 9/7, 1 = rev 5/3
+  uint8_t transformation;    // 0 = irrev 9/7, 1 = rev 5/3, 2 or more = ATK irrev 5/3
+  // A level that transforms horizontally only (ISO/IEC 15444-2, Annex F: DWT_HORZ): each
+  // pushed row is filtered horizontally and emitted at once, as a low-pass row (is_hp false)
+  // with its own row index.  Set by the state owner after init, before the first push_row.
+  bool horz_only;
   int8_t  top_pse;           // PSE rows above v0
   int8_t  bottom_pse;        // PSE rows below v1-1
   // When true: ring_buf / top_pse_buf / bot_pse_buf / horiz_tmp contain

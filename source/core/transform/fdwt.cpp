@@ -1031,7 +1031,7 @@ static void emit_ready_f(fdwt_2d_state *s) {
   const int8_t mxdl = max_dl_fdwt(s->transformation);
   while (s->next_emit < s->v1 && get_dl_f(s, s->next_emit) >= mxdl) {
     const int32_t r = s->next_emit;
-    const bool    is_hp = !is_lp_fdwt(r);
+    const bool is_hp = !s->horz_only && !is_lp_fdwt(r);
 
     // Copy ring row into horiz_tmp without modifying the ring (other rows may
     // still reference r as a vertical-lifting neighbour).
@@ -1193,6 +1193,7 @@ void fdwt_2d_state_init(fdwt_2d_state *s,
   s->v0            = v0;  s->v1 = v1;
   s->stride        = round_up(u1 - u0, SIMD_PADDING);
   s->transformation = transformation;
+  s->horz_only                  = false;
   // int32 buffer interpretation only valid for rev 5/3 (transformation == 1).
   s->use_i32       = use_i32 && (transformation == 1);
   const int32_t cls = (transformation == 0) ? 0 : 1;
@@ -1266,6 +1267,18 @@ void fdwt_2d_state_free(fdwt_2d_state *s) {
 void fdwt_2d_state_push_row(fdwt_2d_state *s, const sprec_t *in) {
   if (s->next_in >= s->v1) return;
 
+  // A horizontal-only level: no vertical lifting, so the row is complete as pushed.
+  if (s->horz_only) {
+    const int32_t slot = fdwt_ring_slot(s->next_in);
+    if (s->u1 > s->u0)
+      memcpy(static_cast<sprec_t *>(s->ring_buf) + static_cast<ptrdiff_t>(slot) * s->stride, in,
+             sizeof(sprec_t) * static_cast<size_t>(s->u1 - s->u0));
+    s->d_level[slot] = max_dl_fdwt(s->transformation);
+    ++s->next_in;
+    emit_ready_f(s);
+    return;
+  }
+
   // Special case: single-row tile (handled by flush()).
   if (s->v1 == s->v0 + 1) {
     // Still store the row in ring_buf so flush() can read it.
@@ -1292,6 +1305,8 @@ void fdwt_2d_state_push_row(fdwt_2d_state *s, const sprec_t *in) {
 }
 
 void fdwt_2d_state_flush(fdwt_2d_state *s) {
+  // A horizontal-only level emitted every row as it was pushed.
+  if (s->horz_only) return;
   // Handle single-row tile special case.
   if (s->v1 == s->v0 + 1 && s->next_in == s->v0 + 1 && s->next_emit == s->v0) {
     // Single-row: LL-only or HP-only scaling.

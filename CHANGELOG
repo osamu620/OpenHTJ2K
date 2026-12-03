@@ -1,5 +1,18 @@
 # [Unreleased]
 
+## Added
+- Encoder: two ISO/IEC 15444-2 (Part 2) extensions. `Ckernel=irrev53`
+  (`cod_params::transformation = 2`) encodes with the irreversible 5/3 of
+  Table G.4, defined in an ATK marker. `Cdfs=B,B,H,H,H` (experimental,
+  `openhtj2k_encoder::set_decomposition()`) encodes an arbitrary decomposition
+  (Annex F), written as a DFS marker: levels in both directions followed by
+  levels transformed horizontally only, as for 4:2:2 video with wide code-blocks
+  such as 512x8. Each sub-band's step size follows the energy of its synthesis
+  basis. Both work with the HT and Part 1 block coders, through both entry
+  points, and are refused with `Qfactor`, `-rate` and JP2 output; vertical-only
+  levels, and levels in both directions after horizontal ones, are not supported
+  yet. Without these options the encoder writes the same bytes as before.
+
 ## Fixed
 - Decoder: a codestream with many progression order changes (POC) in its main
   header and many tiles was refused only after its tiles had taken the whole

@@ -74,7 +74,8 @@ inline EncoderThreadBuffers &enc_thread_bufs() {
 std::vector<std::unique_ptr<QCC_marker>> qcc_for_other_depths(const std::vector<uint8_t> &Ssiz,
                                                               const cod_params &cod, const qcd_params &qcd,
                                                               uint8_t qfactor,
-                                                              const visual_weighting_params &vw) {
+                                                              const visual_weighting_params &vw,
+                                                              const std::vector<dwt_type> *dfs) {
   std::vector<std::unique_ptr<QCC_marker>> qcc;
   if (qfactor != NO_QFACTOR) return qcc;
   const uint16_t Csiz = static_cast<uint16_t>(Ssiz.size());
@@ -82,7 +83,7 @@ std::vector<std::unique_ptr<QCC_marker>> qcc_for_other_depths(const std::vector<
     const uint8_t depth = static_cast<uint8_t>((Ssiz[c] & 0x7F) + 1U);
     if (depth == static_cast<uint8_t>((Ssiz[0] & 0x7F) + 1U)) continue;
     QCD_marker component_QCD(qcd.number_of_guardbits, cod.dwt_levels, cod.transformation, qcd.is_derived,
-                             depth, cod.use_color_trafo, qcd.base_step, NO_QFACTOR, vw);
+                             depth, cod.use_color_trafo, qcd.base_step, NO_QFACTOR, vw, dfs);
     qcc.push_back(MAKE_UNIQUE<QCC_marker>(Csiz, c, component_QCD));
   }
   return qcc;
@@ -112,7 +113,8 @@ int32_t quantization_MAGB(const j2k_main_header &main_header, uint8_t NL) {
 // signals (num_ZBP; it codes no placeholder passes, B.3): not the plane its HT SigProp and
 // MagRef passes refine, nor those a rate control dropped.  A code-block without coding passes
 // contributes nothing.  For an irreversible transform the bound of a sub-band at decomposition
-// level n_b is 2^(B + n_b - 1), so B takes n_b - 1 fewer planes there.
+// level n_b is 2^(B + ceil(n_b) - 1), so B takes ceil(n_b) - 1 fewer planes there; n_b grows by
+// 1/2 at a level of an arbitrary decomposition that transforms in one direction only.
 int32_t coded_MAGB(j2k_tile *tiles, uint32_t num_tiles) {
   int32_t B = 0;
   for (uint32_t t = 0; t < num_tiles; ++t) {
@@ -122,7 +124,14 @@ int32_t coded_MAGB(j2k_tile *tiles, uint32_t num_tiles) {
       for (uint8_t r = 0; r <= NL; ++r) {
         j2k_resolution *cr = tc->access_resolution(r);
         if (cr->is_empty) continue;
-        const int32_t nb = (r == 0) ? NL : NL - r + 1;
+        const int32_t level = (r == 0) ? NL : NL - r + 1;
+        int32_t nb          = level;
+        if (tc->dfs_info != nullptr) {
+          int32_t halves = 0;
+          for (int32_t l = 1; l <= level; ++l)
+            halves += (tc->dfs_info->get_dwt_type(static_cast<uint8_t>(l)) == DWT_BIDIR) ? 2 : 1;
+          nb = (halves + 1) / 2;
+        }
         for (uint32_t pi = 0; pi < cr->npw * cr->nph; ++pi) {
           j2k_precinct *cp = cr->access_precinct(pi);
           for (uint8_t b = 0; b < cr->num_bands; ++b) {
@@ -227,9 +236,10 @@ void check_parameters(const siz_params &siz, const cod_params &cod, const qcd_pa
     open_htj2k::detail::fail("use_color_trafo shall be 0 or 1, not %u.",
                              static_cast<unsigned>(cod.use_color_trafo));
   }
-  if (cod.transformation > 1) {
-    open_htj2k::detail::fail("transformation shall be 0 (irreversible 9/7) or 1 (reversible 5/3), not %u.",
-                             static_cast<unsigned>(cod.transformation));
+  if (cod.transformation > 2) {
+    open_htj2k::detail::fail(
+        "transformation shall be 0 (irreversible 9/7), 1 (reversible 5/3) or 2 (irreversible 5/3), not %u.",
+        static_cast<unsigned>(cod.transformation));
   }
   if (!cod.is_max_precincts) {
     if (cod.PPx.empty() || cod.PPx.size() != cod.PPy.size()) {
@@ -257,13 +267,13 @@ void check_parameters(const siz_params &siz, const cod_params &cod, const qcd_pa
   // Without guard bits, coefficients at the edge of that range (the most negative sample, at
   // the least) need one bit-plane more than the codestream gives them, which decoders reject
   // or decode differently.  The reversible step sizes do not depend on G.
-  if (cod.transformation == 0 && qcd.number_of_guardbits == 0) {
+  if (cod.transformation != 1 && qcd.number_of_guardbits == 0) {
     open_htj2k::detail::fail(
         "the irreversible transform needs at least 1 guard bit; with none, quantized coefficients can "
         "need more magnitude bit-planes than the codestream signals.");
   }
   // The base step size sets the irreversible quantization unless Qfactor does.
-  if (cod.transformation == 0 && qfactor == NO_QFACTOR
+  if (cod.transformation != 1 && qfactor == NO_QFACTOR
       && !(qcd.base_step > 0.0 && std::isfinite(qcd.base_step))) {
     open_htj2k::detail::fail("the base step size shall be a positive finite number, not %g.",
                              qcd.base_step);
@@ -808,6 +818,8 @@ class openhtj2k_encoder_impl {
   // size of each quality layer with the layers below it (the last is target_size).
   uint64_t target_size = 0;
   std::vector<uint64_t> layer_targets;
+  // EXPERIMENTAL: the direction of each decomposition level as set (see set_decomposition()).
+  std::vector<uint8_t> decomposition;
 
   size_t invoke_internal();
   // The brand of the file type box (file_type_box): 0 for JP2, 1 for JPH.
@@ -815,6 +827,15 @@ class openhtj2k_encoder_impl {
   void check_file_format() const;
   void check_ht_refinement() const;
   void check_rate_control() const;
+  // The DFS levels of the encode: one direction for each decomposition level, finest first,
+  // or none for the dyadic decomposition.
+  std::vector<dwt_type> dfs_levels() const;
+  // The checks of the ISO/IEC 15444-2 options (the DFS decomposition, the irreversible 5/3).
+  void check_part2() const;
+  // Rsiz bits 15, 5 and 7 for those options (ISO/IEC 15444-2, Table A.2), 0 without them.
+  uint16_t part2_rsiz() const;
+  // The DFS and ATK markers, and a COC marker for each component that refers to the DFS one.
+  void add_part2_markers(j2k_main_header &main_header, const COD_marker &main_COD) const;
   // Codestream bytes outside the tile-parts (SOC, main header with the TLM marker that
   // multi-tile codestreams get, EOC); main_header is complete except for the TLM marker.
   static uint64_t fixed_bytes(j2k_main_header &main_header, uint32_t num_tiles);
@@ -846,6 +867,7 @@ class openhtj2k_encoder_impl {
     layer_targets = bytes;
     target_size   = bytes.empty() ? 0 : bytes.back();
   }
+  void set_decomposition(const std::vector<uint8_t> &directions) { decomposition = directions; }
   ~openhtj2k_encoder_impl();
   size_t invoke_line_based();
   size_t invoke_line_based_stream(std::function<void(uint32_t, int32_t **, uint16_t)> src_fn);
@@ -884,6 +906,9 @@ void openhtj2k_encoder_impl::check_file_format() const {
     why = "a Part 1 progression order (PRCL is an ISO/IEC 15444-2 extension)";
   else if (siz->Rsiz & 0xC000)
     why = "Rsiz without the ISO/IEC 15444-2 (bit 15) and CAP marker (bit 14) capabilities";
+  else if (cod->transformation == 2 || !dfs_levels().empty())
+    why =
+        "a Part 1 wavelet and decomposition (the irreversible 5/3 and DFS are ISO/IEC 15444-2 extensions)";
   if (why != nullptr) {
     open_htj2k::detail::fail("the JP2 file format requires %s.", why);
   }
@@ -903,6 +928,8 @@ void openhtj2k_encoder_impl::check_rate_control() const {
     if (layer_targets[l] == 0 || (l > 0 && layer_targets[l] < layer_targets[l - 1])) rising = false;
   if (cod->transformation != 0)
     why = "the irreversible 9/7 wavelet (Creversible=no)";
+  else if (!dfs_levels().empty())
+    why = "the dyadic decomposition (no DFS)";
   else if (layer_targets.size() != cod->number_of_layers)
     why = "one target per quality layer";
   else if (!rising)
@@ -915,6 +942,86 @@ void openhtj2k_encoder_impl::check_rate_control() const {
     why = "Cht_refine=0";
   if (why != nullptr) {
     open_htj2k::detail::fail("a target size requires %s.", why);
+  }
+}
+
+std::vector<dwt_type> openhtj2k_encoder_impl::dfs_levels() const {
+  std::vector<dwt_type> levels;
+  bool dyadic = true;
+  for (uint8_t d : decomposition) dyadic = dyadic && (d == DWT_BIDIR);
+  if (dyadic || cod->dwt_levels == 0) return levels;
+  // Levels past the last entry take the last one (ISO/IEC 15444-2, F.2.5).  The DFS marker
+  // lists every level all the same.
+  for (uint8_t l = 0; l < cod->dwt_levels; ++l)
+    levels.push_back(static_cast<dwt_type>(decomposition[std::min<size_t>(l, decomposition.size() - 1)]));
+  return levels;
+}
+
+void openhtj2k_encoder_impl::check_part2() const {
+  for (size_t i = 0; i < decomposition.size(); ++i) {
+    const uint8_t d = decomposition[i];
+    if (d == DWT_VERT) {
+      open_htj2k::detail::fail("DFS levels that transform vertically only are not supported yet.");
+    }
+    if (d != DWT_BIDIR && d != DWT_HORZ) {
+      open_htj2k::detail::fail("a DFS level is 1 (both directions) or 2 (horizontally only), not %u.",
+                               static_cast<unsigned>(d));
+    }
+    if (d == DWT_BIDIR && i > 0 && decomposition[i - 1] == DWT_HORZ) {
+      open_htj2k::detail::fail(
+          "DFS levels in both directions after a horizontal-only level are not supported yet; list the "
+          "levels in both directions first (finest first).");
+    }
+  }
+  if (decomposition.size() > cod->dwt_levels) {
+    open_htj2k::detail::fail("%u DFS levels were given for %u decomposition levels.",
+                             static_cast<unsigned>(decomposition.size()),
+                             static_cast<unsigned>(cod->dwt_levels));
+  }
+  const bool dfs = !dfs_levels().empty();
+  const bool atk = (cod->transformation == 2);
+  if (!dfs && !atk) return;
+  const char *what = dfs ? "a DFS decomposition" : "the irreversible 5/3";
+  if (qfactor != NO_QFACTOR) {
+    open_htj2k::detail::fail("%s takes a base step size (Qstep), not Qfactor.", what);
+  }
+  if (target_size != 0) {
+    open_htj2k::detail::fail("%s does not support a target size (rate control) yet.", what);
+  }
+  if (format == file_format::jp2) {
+    open_htj2k::detail::fail("%s makes an ISO/IEC 15444-2 codestream, which a JP2 file does not hold.",
+                             what);
+  }
+  if (dfs && cod->transformation != 1 && qcd->is_derived) {
+    open_htj2k::detail::fail(
+        "a DFS decomposition needs expounded quantization (Qderived=no): its sub-bands are not those of "
+        "the dyadic one that derived step sizes follow.");
+  }
+}
+
+uint16_t openhtj2k_encoder_impl::part2_rsiz() const {
+  uint16_t bits = 0;
+  if (!dfs_levels().empty()) bits |= 0x8000 | 0x0020;     // arbitrary decomposition styles
+  if (cod->transformation == 2) bits |= 0x8000 | 0x0080;  // a whole-sample symmetric kernel
+  return bits;
+}
+
+void openhtj2k_encoder_impl::add_part2_markers(j2k_main_header &main_header,
+                                               const COD_marker &main_COD) const {
+  constexpr uint8_t dfs_index        = 1;
+  const std::vector<dwt_type> levels = dfs_levels();
+  if (!levels.empty()) {
+    main_header.DFS.push_back(MAKE_UNIQUE<DFS_marker>(dfs_index, levels));
+    // The DFS index is signalled in a COC marker only (ISO/IEC 15444-2, Table A.9bis).
+    for (uint16_t c = 0; c < siz->Csiz; ++c) {
+      main_header.COC.push_back(
+          MAKE_UNIQUE<COC_marker>(siz->Csiz, c, main_COD, static_cast<uint8_t>(0x80 | dfs_index)));
+    }
+  }
+  if (cod->transformation == 2) {
+    // The irreversible 5/3 of ISO/IEC 15444-2 Table G.4: alpha_0 = -1/2, alpha_1 = 1/4, K = 1.
+    constexpr uint8_t atk_index = 2;  // the transformation value in COD and COC
+    main_header.ATK.push_back(MAKE_UNIQUE<ATK_marker>(atk_index, 1.0f, std::vector<float>{-0.5f, 0.25f}));
   }
 }
 
@@ -1089,7 +1196,10 @@ size_t openhtj2k_encoder_impl::invoke_internal() {
   check_codeblock_style(cod->codeblock_style);
   // PRCL is an ISO/IEC 15444-2 progression order, signalled in CAP (Ccap2): Rsiz bit 15 marks
   // the Part 2 codestream that the CAP marker's Part 2 capabilities belong to.
-  const auto Rsiz = static_cast<uint16_t>(siz->Rsiz | ((cod->progression_order == 5) ? 0x8000 : 0));
+  check_part2();
+  const std::vector<dwt_type> dfs = dfs_levels();
+  const auto Rsiz =
+      static_cast<uint16_t>(siz->Rsiz | ((cod->progression_order == 5) ? 0x8000 : 0) | part2_rsiz());
   SIZ_marker main_SIZ(Rsiz, siz->Xsiz, siz->Ysiz, siz->XOsiz, siz->YOsiz, siz->XTsiz, siz->YTsiz,
                       siz->XTOsiz, siz->YTOsiz, siz->Csiz, Ssiz, XRsiz, YRsiz,
                       is_ht || cod->progression_order == 5);  // Rsiz bit 14: a CAP marker follows
@@ -1099,15 +1209,16 @@ size_t openhtj2k_encoder_impl::invoke_internal() {
                       cod->codeblock_style, cod->transformation, cod->PPx, cod->PPy);
   QCD_marker main_QCD(qcd->number_of_guardbits, cod->dwt_levels, cod->transformation, qcd->is_derived,
                       static_cast<uint8_t>((Ssiz[0] & 0x7F) + 1U), cod->use_color_trafo, qcd->base_step,
-                      qfactor, vw);
+                      qfactor, vw, dfs.empty() ? nullptr : &dfs);
   // parameters for CAP marker
   uint16_t bits14_15 = 0;                     // 0: HTONLY, 2: HTDECLARED, 3: MIXED
   uint16_t bit13     = 0;                     // 0: SINGLEHT, 1: MULTIHT
   uint16_t bit12     = 0;                     // 0: RGNFREE, 1: RGN
   uint16_t bit11     = 0;                     // 0: HOMOGENEOUS, 1: HETEROGENEOUS
-  uint16_t bit5      = !cod->transformation;  // 0: HTREV, 1: HTIRV
+  uint16_t bit5      = (cod->transformation != 1);  // 0: HTREV, 1: HTIRV
 
-  std::vector<std::unique_ptr<QCC_marker>> main_QCC = qcc_for_other_depths(Ssiz, *cod, *qcd, qfactor, vw);
+  std::vector<std::unique_ptr<QCC_marker>> main_QCC =
+      qcc_for_other_depths(Ssiz, *cod, *qcd, qfactor, vw, dfs.empty() ? nullptr : &dfs);
   // Bits 0-4, the magnitude bound, are set once the main header has its QCC markers, and again
   // once the code-blocks are coded.
   const auto Ccap15 = static_cast<uint16_t>((bits14_15 << 14) + (bit13 << 13) + (bit12 << 12)
@@ -1125,6 +1236,7 @@ size_t openhtj2k_encoder_impl::invoke_internal() {
   // create main header
   j2k_main_header main_header(&main_SIZ, &main_COD, &main_QCD, need_CAP ? &main_CAP : nullptr, qfactor, vw);
   for (auto &q : main_QCC) main_header.QCC.push_back(std::move(q));
+  add_part2_markers(main_header, main_COD);
   if (is_ht)
     main_header.CAP->set_Ccap(
         static_cast<uint16_t>(Ccap15 | magb_field(quantization_MAGB(main_header, cod->dwt_levels))), 15);
@@ -1303,7 +1415,10 @@ size_t openhtj2k_encoder_impl::invoke_line_based_stream(
   check_codeblock_style(cod->codeblock_style);
   // PRCL is an ISO/IEC 15444-2 progression order, signalled in CAP (Ccap2): Rsiz bit 15 marks
   // the Part 2 codestream that the CAP marker's Part 2 capabilities belong to.
-  const auto Rsiz = static_cast<uint16_t>(siz->Rsiz | ((cod->progression_order == 5) ? 0x8000 : 0));
+  check_part2();
+  const std::vector<dwt_type> dfs = dfs_levels();
+  const auto Rsiz =
+      static_cast<uint16_t>(siz->Rsiz | ((cod->progression_order == 5) ? 0x8000 : 0) | part2_rsiz());
   SIZ_marker main_SIZ(Rsiz, siz->Xsiz, siz->Ysiz, siz->XOsiz, siz->YOsiz, siz->XTsiz, siz->YTsiz,
                       siz->XTOsiz, siz->YTOsiz, siz->Csiz, Ssiz, XRsiz, YRsiz,
                       is_ht || cod->progression_order == 5);  // Rsiz bit 14: a CAP marker follows
@@ -1313,14 +1428,15 @@ size_t openhtj2k_encoder_impl::invoke_line_based_stream(
                       cod->codeblock_style, cod->transformation, cod->PPx, cod->PPy);
   QCD_marker main_QCD(qcd->number_of_guardbits, cod->dwt_levels, cod->transformation, qcd->is_derived,
                       static_cast<uint8_t>((Ssiz[0] & 0x7F) + 1U), cod->use_color_trafo, qcd->base_step,
-                      qfactor, vw);
+                      qfactor, vw, dfs.empty() ? nullptr : &dfs);
   uint16_t bits14_15 = 0;
   uint16_t bit13     = 0;
   uint16_t bit12     = 0;
   uint16_t bit11     = 0;
-  uint16_t bit5      = !cod->transformation;
+  uint16_t bit5      = (cod->transformation != 1);  // 0: HTREV, 1: HTIRV
 
-  std::vector<std::unique_ptr<QCC_marker>> main_QCC = qcc_for_other_depths(Ssiz, *cod, *qcd, qfactor, vw);
+  std::vector<std::unique_ptr<QCC_marker>> main_QCC =
+      qcc_for_other_depths(Ssiz, *cod, *qcd, qfactor, vw, dfs.empty() ? nullptr : &dfs);
   // Bits 0-4, the magnitude bound, are set once the main header has its QCC markers, and again
   // once the code-blocks are coded.
   const auto Ccap15 = static_cast<uint16_t>((bits14_15 << 14) + (bit13 << 13) + (bit12 << 12)
@@ -1337,6 +1453,7 @@ size_t openhtj2k_encoder_impl::invoke_line_based_stream(
 
   j2k_main_header main_header(&main_SIZ, &main_COD, &main_QCD, need_CAP ? &main_CAP : nullptr, qfactor, vw);
   for (auto &q : main_QCC) main_header.QCC.push_back(std::move(q));
+  add_part2_markers(main_header, main_COD);
   if (is_ht)
     main_header.CAP->set_Ccap(
         static_cast<uint16_t>(Ccap15 | magb_field(quantization_MAGB(main_header, cod->dwt_levels))), 15);
@@ -1483,6 +1600,10 @@ void openhtj2k_encoder::set_target_size(uint64_t bytes) { this->impl->set_target
 
 void openhtj2k_encoder::set_target_sizes(const std::vector<uint64_t> &bytes) {
   this->impl->set_target_sizes(bytes);
+}
+
+void openhtj2k_encoder::set_decomposition(const std::vector<uint8_t> &directions) {
+  this->impl->set_decomposition(directions);
 }
 
 void openhtj2k_encoder::set_visual_weighting(uint8_t model, double ref_ppd, double zoom) {

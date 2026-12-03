@@ -85,7 +85,8 @@ std::vector<uint8_t> encode_rgb8(std::vector<std::vector<int32_t>> &rgb, uint32_
   cod.use_color_trafo = 1;     // RGB to YCbCr
   cod.dwt_levels = 5;
   cod.codeblock_style = 0x40;  // HT block coder; 0 for the Part 1 block coder
-  cod.transformation = 0;      // 0: 9/7 wavelet (lossy); 1: 5/3 wavelet (lossless)
+  cod.transformation = 0;      // 0: 9/7 wavelet (lossy); 1: 5/3 wavelet (lossless);
+                               // 2: irreversible 5/3 (ISO/IEC 15444-2)
   open_htj2k::qcd_params qcd{};
   qcd.number_of_guardbits = 1;
   qcd.base_step = 1.0 / 256;   // the step size when there is no Qfactor
@@ -109,6 +110,12 @@ std::vector<uint8_t> encode_rgb8(std::vector<std::vector<int32_t>> &rgb, uint32_
   [qfactor.md](qfactor.md).
 - **Target size** (experimental): `set_target_size(bytes)`; see
   [rate control](cli_encoder.md#rate-control).
+- **Part 2 wavelets and decompositions:** `cod.transformation = 2` selects the
+  irreversible 5/3 of ISO/IEC 15444-2 (an ATK marker), and
+  `set_decomposition({1, 1, 2, 2, 2})` (experimental) an arbitrary decomposition
+  (a DFS marker), finest level first: 1 both directions, 2 horizontal only. See
+  `Ckernel` and `Cdfs` in the [encoder CLI reference](cli_encoder.md#dwt-and-codeblock-structure)
+  for what they take and refuse.
 - **Rows from a callback** instead of whole planes: pass an empty `planes`
   vector and call `invoke_line_based_stream()` with a function that fills
   `rows[c][x]` for row `y`.

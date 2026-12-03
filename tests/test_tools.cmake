@@ -98,6 +98,14 @@ add_subdirectory(tests/tools/encode_entry_points)
 target_include_directories(encode_entry_points PUBLIC source/core/interface)
 target_link_libraries(encode_entry_points PUBLIC open_htj2k PRIVATE openhtj2k_internal)
 
+# encode_part2_check: the encoder's ISO/IEC 15444-2 options (DFS decomposition, the
+# irreversible 5/3 ATK kernel) through both entry points, with the main-header markers
+# checked against values worked out from the standard's tables
+add_executable(encode_part2_check)
+add_subdirectory(tests/tools/encode_part2_check)
+target_include_directories(encode_part2_check PUBLIC source/core/interface)
+target_link_libraries(encode_part2_check PUBLIC open_htj2k)
+
 # image_reader_check: open_htj2k::image on valid, truncated and inconsistent PNM/PGX files
 add_executable(image_reader_check)
 add_subdirectory(tests/tools/image_reader_check)

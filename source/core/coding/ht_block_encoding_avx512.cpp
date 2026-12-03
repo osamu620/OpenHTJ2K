@@ -46,7 +46,7 @@ void j2k_codeblock::quantize(uint32_t &or_val) {
   const uint32_t height  = this->size.y;
   const uint32_t width   = this->size.x;
   const uint32_t stride  = this->band_stride;
-  const bool lossless    = (this->transformation != 0);
+  const bool lossless    = (this->transformation == 1);  // ATK kernels (2..255) are irreversible
 
   float fscale = 1.0f;
   if (!lossless) {

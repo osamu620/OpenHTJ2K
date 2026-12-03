@@ -234,6 +234,7 @@ int main(int argc, char *argv[]) {
       encoder.set_component_types(args.get_csf_ctype(0), args.get_csf_ctype(1), args.get_csf_ctype(2));
       encoder.set_ht_refinement(args.get_ht_refine());
       encoder.set_target_sizes(target_s);
+      encoder.set_decomposition(args.get_dfs_levels());
       encoder.set_chroma_csf_reuse_luma(args.get_csf_chroma_reuse_luma());
       encoder.set_qfactor_weights(args.get_qweights());
       encoder.set_qfactor_scale(args.get_qscale());
@@ -331,6 +332,7 @@ int main(int argc, char *argv[]) {
       encoder.set_component_types(args.get_csf_ctype(0), args.get_csf_ctype(1), args.get_csf_ctype(2));
       encoder.set_ht_refinement(args.get_ht_refine());
       encoder.set_target_sizes(target);
+      encoder.set_decomposition(args.get_dfs_levels());
       encoder.set_chroma_csf_reuse_luma(args.get_csf_chroma_reuse_luma());
       encoder.set_qfactor_weights(args.get_qweights());
       encoder.set_qfactor_scale(args.get_qscale());
