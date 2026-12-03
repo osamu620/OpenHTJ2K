@@ -61,6 +61,19 @@ open_htj2k_transcode -i <input> -o <output> [options...]
     `-Cmodes "BYPASS|ERTERM"`), or `0` for none. By default those of the input's
     code-block style: CAUSAL for HT code-blocks, all six for the Part 1
     code-blocks of a mixed codestream.
+- `-order LRCP|RLCP|RPCL|PCRL|CPRL` (both directions)
+  - The progression order of the output, in the COD of the main header and of
+    any tile-part header. By default that of the input's COD. See
+    [Progression order](#progression-order).
+  - Refused for an input that declares a profile other than Profile 0 or 1
+    (digital cinema, broadcast, IMF, a PRF marker segment, ...), unless
+    `-drop_profile` is given.
+- `-drop_profile` (with `-order`)
+  - Change the order of an input that declares such a profile. The output
+    then declares no profile, and may not meet the requirements of the
+    input's. The transcoder prints a warning naming the profile when it drops
+    one; it keeps the profile, and prints nothing, when the order does not
+    change.
 - `-num_threads N`
   - Worker threads for the code-block loop. `0` (default) uses all hardware
     threads, `1` none. The output is identical for every `N`.
@@ -82,6 +95,12 @@ open_htj2k_transcode -i in.jp2 -o out.jph
 # A raw Part 1 codestream of Y, Cb, Cr components to a JPH file that says so
 open_htj2k_transcode -i in.j2c -o out.jph -jph_color_space YCC
 
+# Keep the layers and write them resolution first
+open_htj2k_transcode -i in.j2k -o out.j2c -layers keep -order RPCL
+
+# The same for a file that declares a digital cinema profile: it is dropped
+open_htj2k_transcode -i dci.j2k -o out.j2c -layers keep -order RPCL -drop_profile
+
 # Keep the layers, and go back to Part 1 with the original code-block switches
 open_htj2k_transcode -i in.j2k -o ht.j2c -layers keep
 open_htj2k_transcode -i ht.j2c -o back.j2k -Cmodes "RESTART|ERTERM"
@@ -101,13 +120,15 @@ code-blocks were coded exactly or cut.
 | Quality layers | as coded | one; with `-layers keep` those of the input (see [Layers](#layers)) |
 | Rsiz | as coded (a Part 1 profile, for example) | 0x4000: a CAP marker segment follows (bit 15 is kept) |
 | CAP marker segment | none | added (HTREV when every component is reversible, else HTIRV, which includes mixed filters; RGN when an RGN marker segment is kept; HETEROGENEOUS when a tile-part header has COD, COC, QCD, QCC or RGN) |
-| SIZ, QCD, QCC, RGN, COM, CRG, tiling, precincts, progression order, SOP/EPH | | kept |
+| SIZ, QCD, QCC, RGN, COM, CRG, tiling, precincts, SOP/EPH | | kept |
+| Progression order | | kept; with `-order`, the one given (see [Progression order](#progression-order)) |
 | COD/COC/QCD/QCC/RGN/COM in tile-part headers | | kept |
 | PLT | | written again for the output's packets |
 | TLM | | written again (for more than one tile) |
 | POC | read in its order | not written; packets are in the COD's progression order |
 | PPM | packet headers read from it | not written; packet headers are inline |
-| CPF | | written: the input's Rsiz plus one (the profile of the corresponding Part 1 codestream), for a transcode back |
+| PRF | read | not written: the output declares no PRF profile (see [Progression order](#progression-order)) |
+| CPF | | written: the input's Rsiz plus one (the profile of the corresponding Part 1 codestream), for a transcode back; 1 (no profile) when `-drop_profile` changed the order |
 | PLM | | not written |
 
 The output decodes to the same image as the input in every case except these:
@@ -195,6 +216,72 @@ OpenJPEG (2.5.0 and 2.5.4 tried) does not read placeholder passes: it rejects
 `keep` output that has them, as it rejects the guideline's own example files.
 The guideline asks every HTJ2K decoder to handle placeholder passes (section 5);
 until OpenJPEG does, use `merge` for files that OpenJPEG must read.
+
+## Progression order
+
+The transcoder writes every packet again, in the order of the output's COD.
+`-order` sets that order: in the COD of the main header and in every COD of a
+tile-part header. The packets are the same, in another order, so the output
+decodes to the same image in every order, and to the same image at each
+reduced resolution. PLT and the SOP sequence numbers follow the new order.
+As without `-order`, POC marker segments are not written, and each tile is
+one tile-part. In a JP2 or JPH file only the codestream changes: the other
+boxes (colour, resolution, XML, UUID, ...) are kept as they were, and a JPH
+output has its own file type box (brand `jph `), so a profile brand of a JP2
+input's file type box (`J2P0`, `J2P1`) is not carried over.
+
+`-order` works with every `-partial` mode: the mode decides how each
+code-block is coded, before any packet is written, and the order only where
+its packets go. The code-blocks are coded the same in every order.
+
+An order changes little with one quality layer (`-layers merge`, the default
+for a Part 1 input): LRCP and RLCP are then the same order. It matters most
+with `-layers keep`, or for an HTJ2K input, whose layers are kept by default.
+
+**Profiles.** A codestream may declare a profile in Rsiz (bits 0-13; for an
+HTJ2K codestream in the CPF marker segment): Profile 0 or 1, digital cinema,
+broadcast, IMF. Some profiles require an order or tile-parts of their own
+(digital cinema, for instance, CPRL and one tile-part per component). The
+transcoder does not check the rules of each profile, so it refuses to change
+the order of a codestream that declares a profile other than Profile 0 or 1.
+With `-drop_profile` it changes the order and the output declares no profile
+(Rsiz 0 for a Part 1 output, a CPF of 1 for an HTJ2K one; bit 15, Part 2, is
+kept). The output may then not meet the requirements of the input's profile.
+Asking for the order the input already has is not a change: the profile is
+kept.
+
+A PRF marker segment (ISO/IEC 15444-1:2019 and later) declares a profile
+numbered 4096 or above, next to Rsiz. No such profile is Profile 0 or 1, so an
+input with a PRF is refused, and with `-drop_profile` the warning names the PRF
+profile. The transcoder does not write PRF in any case, with or without
+`-order`: its output declares no PRF profile, so the profile is not kept on a
+round trip as an Rsiz profile is.
+
+Profile 0 and Profile 1 (Rsiz 1 and 2) are general-purpose restrictions from
+ISO/IEC 15444-1 Amendment 1, now its Table A.45 (A.10; Rec. ITU-T T.800 has
+the same text). Profile 0 is for maximum interchange, with tiles of 128x128 or
+one tile, and Profile 1 for medium interchange; both need a resolution level of
+at most 128x128. They are kept, with any order, because Table A.45 sets no
+progression order. The rows of Profile 0 that concern what the transcoder
+writes hold in every order:
+
+- COD, COC, QCD and QCC in the main header only: `-order` sets the main
+  header's COD, and a Profile 0 input has no other.
+- No PPM or PPT: packet headers are written inline.
+- A POC, if present, starts from resolution and component 0: no POC is
+  written.
+- The tile-parts with TPsot = 0 come first, in tile order: each tile is one
+  tile-part, written in tile order.
+
+Profile 1 restricts none of these. The rest (tile size and origin,
+decomposition levels, code-block size and style, precincts, sub-sampling, RGN)
+the order does not change. The Profile 0 and 1 conformance streams use all five
+orders between them.
+
+This was checked against Table A.45 of Rec. ITU-T T.800 (11/2015), which ITU
+publishes free of charge with the text of ISO/IEC 15444-1:
+<https://www.itu.int/rec/T-REC-T.800-201511-S>. The table is in A.10, "Codestream
+restrictions conforming to this Recommendation | International Standard".
 
 ## HTJ2K to Part 1
 
@@ -295,10 +382,28 @@ input leaves it out. A codestream with no tile-part at all is refused.
 
 The output was decoded in full with OpenJPEG 2.5.4 and compared with the Part 1
 decode: 43 conformance, generated and JP2 streams are pixel-identical. OpenJPEG's
-HT decoder does not support RGN, so the three RGN conformance streams it
-cannot read (p0_03, p0_06, p0_15) fail there, not in this library. OpenJPEG
+HT decoder does not support RGN, so the four RGN conformance streams it
+cannot read (p0_03, p0_06, p0_13, p0_15) fail there, not in this library
+(OpenJPEG 2.5.4: "We do not support ROI in decoding HT codeblocks"). OpenJPEG
 does not read the placeholder passes of `-layers keep` either (see
 [Layers](#layers)).
+
+`-order` was checked with OpenJPEG 2.5.4 by
+`tests/tools/transcoder_order_opj_check.py`, on the conformance streams and on
+nine streams of `open_htj2k_enc` (Part 1 with 3 to 12 layers, precincts, tiles,
+SOP/EPH and every code-block switch; HTJ2K), in both directions, both layer
+modes and the five orders:
+
+- Full and `-r 1` decodes: in all 670 cases that OpenJPEG reads, the output
+  decodes as the output without `-order` does. It reads neither in the other
+  115 (placeholder passes, or RGN in HT code-blocks).
+- Layer by layer (`opj_decompress -l n` for every n), on Part 1 outputs: an
+  HTJ2K input in each order, and a Part 1 input with layers taken to HTJ2K with
+  `-layers keep` in each order and back. All 330 cases decode, layer by layer,
+  as without `-order`; the 95 round trips also as the Part 1 input.
+- The `-layers keep` HTJ2K output that OpenJPEG does not read, taken back to
+  Part 1 in the input's order, is byte for byte the round trip without
+  `-order` (Rsiz aside), in all 95 cases.
 
 OpenJPEG 2.4 decodes the Part 1 output of every HTJ2K test input (the 40
 conformance streams and the round trips). A Part 1 conformance stream taken to
@@ -319,6 +424,10 @@ opt.num_threads  = 0;                          // all hardware threads
 opt.partial_plane = open_htj2k::transcode_partial_plane::refine;
 opt.layers       = open_htj2k::transcode_layers::merge;  // keep: the input's layers
 opt.jph_output   = false;                      // true: a JPH file
+opt.progression  = open_htj2k::transcode_progression::input;  // or lrcp, rlcp, rpcl, pcrl, cprl
+opt.drop_profile = false;                      // true: change the order of a profiled input anyway
+uint64_t dropped = 0;
+opt.dropped_profile = &dropped;                // optional: the profile dropped (PRF number, else Rsiz), 0 if none
 open_htj2k::transcode_stats stats;
 opt.stats        = &stats;
 

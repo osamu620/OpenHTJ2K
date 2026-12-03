@@ -7,7 +7,7 @@ a part of the library that reads untrusted bytes.
 | Target | What it runs | Input |
 |---|---|---|
 | `decode_fuzzer` | The decoder API (`decoder.hpp`): the four `invoke_line_based*()` entry points, resolution reduction, 1 and 4 threads, a borrowed buffer, row and column ranges, the precinct filter, the packet observer, and a second and third frame on the same decoder. | A codestream or a JPH/JP2 file, then 8 option bytes. |
-| `transcode_fuzzer` | The transcoder (`transcoder.hpp`) in both directions with every option, then a decode of the output and a transcode back. | A codestream, then 4 option bytes. |
+| `transcode_fuzzer` | The transcoder (`transcoder.hpp`) in both directions with every option (the progression order and `drop_profile` included), then a decode of the output and a transcode back. | A codestream, then 4 option bytes. |
 | `jpip_client_fuzzer` | What a JPIP client reads from a server: the JPP-stream parser (whole, and in pieces), HTTP framing, the reassembly of a codestream from data-bins, and its decode. | The bytes from the server, then 1 option byte. |
 | `jpip_request_fuzzer` | What a JPIP server reads from a client: the request line, the query fields, the cache model, the channel requests. | The text of a request. |
 | `jpip_server_fuzzer` | A JPIP server on a codestream to serve: index, packet locator, a view-window, the data-bins sent for it, and the client's side of that response. | A codestream, then 8 option bytes (the view-window). |
