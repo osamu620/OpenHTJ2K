@@ -211,6 +211,9 @@ class COD_marker : public j2k_marker_io_base {
   void set_number_of_layers(uint16_t layers) {
     SGcod = (SGcod & 0xFF0000FFU) | (static_cast<uint32_t>(layers) << 8);
   }
+  void set_progression_order(uint8_t po) {
+    SGcod = (SGcod & 0x00FFFFFFU) | (static_cast<uint32_t>(po) << 24);
+  }
 };
 
 /********************************************************************************

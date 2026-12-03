@@ -75,6 +75,12 @@ static void usage(const char *prog) {
       "  -Cmodes 0|<flags joined by '|'>  HTJ2K input only: the Part 1 code-block switches of the\n"
       "      output, BYPASS, RESET, RESTART, CAUSAL, ERTERM, SEGMARK (e.g. -Cmodes \"BYPASS|ERTERM\");\n"
       "      0 = none. By default those of the input's code-block style (CAUSAL for HT blocks).\n"
+      "  -order LRCP|RLCP|RPCL|PCRL|CPRL  the progression order of the output (both directions). By\n"
+      "      default that of the input. Refused for an input that declares a profile other than\n"
+      "      Profile 0 or 1 (digital cinema, broadcast, IMF, a PRF marker, ...), which may require an\n"
+      "      order of its own, unless -drop_profile is given.\n"
+      "  -drop_profile  with -order: change the order of an input that declares such a profile;\n"
+      "      the output then declares no profile and may not meet the requirements of that profile.\n"
       "  -num_threads N  worker threads for the code-block loop (0 = all hardware threads, default;\n"
       "      1 = single-threaded). The output is identical for every N.\n"
       "  Memory: the input and the output are held whole, and the tiles are transcoded one at a\n"
@@ -91,8 +97,10 @@ int main(int argc, char *argv[]) {
   open_htj2k::transcode_options opt;
   open_htj2k::transcode_to_part1_options opt1;
   open_htj2k::transcode_stats stats;
-  opt.stats       = &stats;
-  bool copy_input = false;
+  opt.stats                = &stats;
+  uint64_t dropped_profile = 0;
+  opt.dropped_profile = opt1.dropped_profile = &dropped_profile;
+  bool copy_input                            = false;
   // The options that are for one direction only, to refuse them for the other.
   bool cmodes_set = false, partial_set = false, cs_set = false;
   for (int i = 1; i < argc; ++i) {
@@ -114,6 +122,24 @@ int main(int argc, char *argv[]) {
         std::printf("ERROR: -jph_color_space takes RGB or YCC, not %s\n", v);
         return EXIT_FAILURE;
       }
+    } else if (std::strcmp(argv[i], "-order") == 0 && i + 1 < argc) {
+      using P = open_htj2k::transcode_progression;
+      static const struct {
+        const char *name;
+        P value;
+      } po[5] = {
+          {"LRCP", P::lrcp}, {"RLCP", P::rlcp}, {"RPCL", P::rpcl}, {"PCRL", P::pcrl}, {"CPRL", P::cprl}};
+      const char *v = argv[++i];
+      P k           = P::input;
+      for (const auto &e : po)
+        if (std::strcmp(v, e.name) == 0) k = e.value;
+      if (k == P::input) {
+        std::printf("ERROR: -order takes LRCP, RLCP, RPCL, PCRL or CPRL, not %s\n", v);
+        return EXIT_FAILURE;
+      }
+      opt.progression = opt1.progression = k;
+    } else if (std::strcmp(argv[i], "-drop_profile") == 0) {
+      opt.drop_profile = opt1.drop_profile = true;
     } else if (std::strcmp(argv[i], "-copy_input") == 0) {
       copy_input = true;
     } else if (std::strcmp(argv[i], "-partial") == 0 && i + 1 < argc) {
@@ -214,6 +240,10 @@ int main(int argc, char *argv[]) {
     std::printf("ERROR: cannot read the main header of %s: %s\n", in_name.c_str(), exc.what());
     return EXIT_FAILURE;
   }
+  if (opt.drop_profile && opt.progression == open_htj2k::transcode_progression::input) {
+    std::printf("ERROR: -drop_profile goes with -order\n");
+    return EXIT_FAILURE;
+  }
   if (to_part1 && (partial_set || cs_set)) {
     std::printf("ERROR: -partial and -jph_color_space are for a Part 1 input; %s is HTJ2K\n",
                 in_name.c_str());
@@ -260,6 +290,16 @@ int main(int argc, char *argv[]) {
   ofs.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
   ofs.close();
 
+  if (dropped_profile >= 4096)
+    std::printf(
+        "WARNING: the input's profile (PRF profile %llu) was dropped (-drop_profile): the output declares "
+        "no profile and may not meet the requirements of that profile\n",
+        static_cast<unsigned long long>(dropped_profile));
+  else if (dropped_profile != 0)
+    std::printf(
+        "WARNING: the input's profile (Rsiz 0x%04X) was dropped (-drop_profile): the output declares no "
+        "profile and may not meet the requirements of that profile\n",
+        static_cast<unsigned>(dropped_profile));
   const size_t in_size = in.size() - 16;
   if (to_part1) {
     std::printf("Input (HTJ2K)    = %zu bytes\nOutput (Part 1)  = %zu bytes (%.1f%% of input)\n", in_size,

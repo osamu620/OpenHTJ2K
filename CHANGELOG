@@ -12,6 +12,18 @@
   points, and are refused with `Qfactor`, `-rate` and JP2 output; vertical-only
   levels, and levels in both directions after horizontal ones, are not supported
   yet. Without these options the encoder writes the same bytes as before.
+- Transcoder: `-order LRCP|RLCP|RPCL|PCRL|CPRL` sets the progression order of
+  the output, in both directions (library: `progression`, a
+  `transcode_progression`, in `transcode_options` and
+  `transcode_to_part1_options`). The output decodes to
+  the same image in every order. An input that declares a profile other than
+  Profile 0 or 1 (Rsiz, or the CPF of an HTJ2K input: digital cinema,
+  broadcast, IMF, ...; or a PRF marker segment) is refused, since such a profile may require its own
+  order, unless `-drop_profile` (library: `drop_profile`) is given; the output
+  then declares no profile, and the transcoder prints a warning naming it
+  (library: `dropped_profile`). Profile 0 and 1, whose restrictions
+  (ISO/IEC 15444-1 Table A.45) set no order, are kept. The two option structs have new fields, so code
+  built against an earlier header must be rebuilt.
 
 ## Fixed
 - Decoder: a codestream with many progression order changes (POC) in its main
