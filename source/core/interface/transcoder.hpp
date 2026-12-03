@@ -121,6 +121,21 @@ enum class transcode_colour_space {
   ycc         // sYCC, for components that are Y, Cb, Cr
 };
 
+// The progression order of the output (ISO/IEC 15444-1, B.12).  The values after input are those of
+// the COD marker segment (Sprog).  A codestream that declares a profile other than Profile 0 or 1
+// (Rsiz bits 0-13, or the CPF marker segment of an HTJ2K input: digital cinema, broadcast, IMF, ...;
+// or a PRF marker segment) is refused when the order would change, since such a profile may require an
+// order of its own; with drop_profile the order is changed and the output declares no profile.  Profile 0
+// and 1 are kept.
+enum class transcode_progression : int32_t {
+  input = -1,  // (default) the order of the input's COD
+  lrcp  = 0,   // layer, resolution, component, position
+  rlcp  = 1,   // resolution, layer, component, position
+  rpcl  = 2,   // resolution, position, component, layer
+  pcrl  = 3,   // position, component, resolution, layer
+  cprl  = 4    // component, position, resolution, layer
+};
+
 struct transcode_options {
   // True if the 16 bytes after the input buffer (in + in_len) can be read.  The transcoder then reads the
   // input where it is; else it takes a copy of it first, which costs memory the size of the input.
@@ -132,6 +147,11 @@ struct transcode_options {
   transcode_stats *stats                = nullptr;  // optional: receives the block statistics
   bool jph_output      = false;  // write a JPH file (ISO/IEC 15444-15) instead of the codestream alone
   unsigned num_threads = 0;      // code-block worker threads; 0 = all hardware threads, 1 = none
+  transcode_progression progression = transcode_progression::input;
+  bool drop_profile                 = false;  // change the order of an input that declares a profile
+  // optional: receives the profile that drop_profile dropped, or 0 if none was: the number of a PRF
+  // marker segment's profile (4096 or above) if the input has one, else Rsiz bits 0-13
+  uint64_t *dropped_profile = nullptr;
 };
 
 // Transcodes the Part 1 codestream [in, in + in_len) into the HTJ2K codestream `out`.
@@ -176,8 +196,11 @@ struct transcode_to_part1_options {
   // RESTART 0x04, CAUSAL 0x08, ERTERM 0x10, SEGMARK 0x20).  -1 (default): those bits of the input's
   // code-block style, which an HT code-block uses only for CAUSAL and a Part 1 one of a mixed
   // codestream for all of them.
-  int32_t code_block_style = -1;
-  unsigned num_threads     = 0;  // code-block worker threads; 0 = all hardware threads, 1 = none
+  int32_t code_block_style          = -1;
+  unsigned num_threads              = 0;  // code-block worker threads; 0 = all hardware threads, 1 = none
+  transcode_progression progression = transcode_progression::input;  // as in transcode_options
+  bool drop_profile                 = false;                         // as in transcode_options
+  uint64_t *dropped_profile         = nullptr;                       // as in transcode_options
 };
 
 OPENHTJ2K_EXPORT size_t transcode_htj2k_to_part1(const uint8_t *in, size_t in_len,
