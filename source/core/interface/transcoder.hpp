@@ -36,7 +36,8 @@
 // through a bit-plane, unless transcode_partial_plane::keep or drop is chosen).  The marker segments that
 // describe the image (SIZ, QCD, QCC, COM, tiling, precincts, progression order, SOP/EPH) are kept; the
 // code-block style becomes HT, the CAP marker segment is added with a CPF marker segment that holds the
-// input's profile (Rsiz plus one, for a transcode back), and the packets are written again.  An HT
+// input's profile (ISO/IEC 15444-15, A.6: Rsiz bits 0-11, or none for a Part 2 input, for a transcode
+// back), and the packets are written again.  An HT
 // block is one HT set (a cleanup segment, with an optional refinement segment), not refined layer by layer
 // as a Part 1 block is.  By default the layers of the input are merged into one; transcode_layers::keep
 // keeps them with placeholder passes (see there).  The input's PLT marker segments become PLT marker
