@@ -325,9 +325,10 @@ if(TARGET open_htj2k_transcode)
   # A CPF marker segment declares the profile of an HTJ2K input's Part 1 codestream (15444-15, A.6):
   # CPFnum, from all its Pcpf words, less one, is a PRF profile from 4095 up.  The cpf_ files are
   # rsiz_cinema2k_ht.j2c with other Pcpf words: 1004 (CPFnum 4099), 4001 (16384), 8004 (32771) and
-  # 0004 0001 (65539), each refused, with the profile named.  cpf_8004 restores a Part 2 Rsiz,
-  # 0x8003, whose low bits are capabilities: -drop_profile keeps them.  prf_part2.j2k is
-  # prf_part1.j2k with Rsiz 0x8020 (Part 2): -drop_profile drops the PRF and keeps CPF 0x8021.
+  # 0004 0001 (65539), each refused, with the profile named.  With -drop_profile, cpf_8004 goes to
+  # Part 1 with Rsiz 0 (a PRF profile is not restored).  prf_part2.j2k is prf_part1.j2k with Rsiz
+  # 0x8020 (Part 2): -drop_profile drops the PRF; the output keeps 0xC020 in its Rsiz, and its CPF
+  # is 1, as for every Part 2 input.
   foreach(_c 1004:4099 4001:16384 8004:32771 0004_0001:65539)
     string(REPLACE ":" ";" _c "${_c}")
     list(GET _c 0 _w)
@@ -336,9 +337,23 @@ if(TARGET open_htj2k_transcode)
            PATTERN "PRF profile ${_n}.*-drop_profile")
   endforeach()
   tc_order_header(order_header_cpf_part2 ${_tc_data}/cpf_8004.j2c "-order@@RPCL@@-drop_profile"
-                  "ff5100298003;ff52000c00020001000504040000")
+                  "ff5100290000;ff52000c00020001000504040000")
   tc_order_header(order_header_prf_part2 ${_tc_data}/prf_part2.j2k "-order@@RPCL@@-drop_profile"
-                  "ff52000c00020001000504044000;ff5900048021" "ff5600040001")
+                  "ff510029c020;ff52000c00020001000504044000;ff5900040001" "ff5600040001")
+  # The CPF as 15444-15 A.6 defines it: CPFnum + 1 in Pcpf, CPFnum being the profile, Rsiz bits
+  # 0-11, of the Part 1 codestream.  A Part 2 codestream (Rsiz bit 15) has no profile: CPF 1, and
+  # its capability bits go into the HTJ2K output's Rsiz and back.  rsiz_part2.j2k is p0_09 with Rsiz
+  # 0x8020; rsiz_part2_ht.j2c its HTJ2K transcode (Rsiz 0xC020, CPF 1); rsiz_part2_ht_old_cpf.j2c the
+  # same from a transcoder that wrote the whole Rsiz plus one (CPF 0x8021): both go back to 0x8020,
+  # and take -order without -drop_profile.  rsiz_cinema2k_ht.j2c (CPF 4) goes back to Rsiz 3;
+  # cpf_0004_0001.j2c (a PRF profile, 65539) to Rsiz 0.
+  tc_order_header(cpf_part2_write ${_tc_data}/rsiz_part2.j2k "" "ff510029c020;ff5900040001")
+  tc_order_header(cpf_part2_restore ${_tc_data}/rsiz_part2_ht.j2c "" "ff5100298020")
+  tc_order_header(cpf_part2_restore_old ${_tc_data}/rsiz_part2_ht_old_cpf.j2c "" "ff5100298020")
+  tc_order_header(cpf_profile_restore ${_tc_data}/rsiz_cinema2k_ht.j2c "" "ff5100290003")
+  tc_order_header(cpf_prf_not_restored ${_tc_data}/cpf_0004_0001.j2c "" "ff5100290000")
+  tc_add(cpf_part2_order INPUT ${_tc_data}/rsiz_part2_ht_old_cpf.j2c TRANS_ARGS "-order@@RPCL")
+  tc_add(cpf_part2_roundtrip INPUT ${_tc_data}/rsiz_part2.j2k)
   # A COD in a tile-part header takes the order too: marker_coc_tile_cod has a COD in the main header
   # and in tile 1's header, both LRCP and alike.  In RPCL the decode is that of the input, and no COD
   # is left in LRCP.
