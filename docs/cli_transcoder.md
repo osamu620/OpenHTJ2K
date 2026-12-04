@@ -68,6 +68,9 @@ open_htj2k_transcode -i <input> -o <output> [options...]
   - Refused for an input that declares a profile other than Profile 0 or 1
     (digital cinema, broadcast, IMF, a PRF marker segment, ...), unless
     `-drop_profile` is given.
+  - Refused, whatever the profile, for a tile whose packets would take the
+    writer more steps in the new order than the decoder allows a codestream
+    (see [Progression order](#progression-order)).
 - `-drop_profile` (with `-order`)
   - Change the order of an input that declares such a profile. The output
     then declares no profile, and may not meet the requirements of the
@@ -224,6 +227,14 @@ The transcoder writes every packet again, in the order of the output's COD.
 tile-part header. The packets are the same, in another order, so the output
 decodes to the same image in every order, and to the same image at each
 reduced resolution. PLT and the SOP sequence numbers follow the new order.
+Writing the packets in another order takes other loops than reading them: the
+position-driven orders (RPCL, PCRL, CPRL) go over every precinct position, and
+a small header can make those positions many even when the input's own order
+is cheap to read. So the steps of each output tile's progression are counted,
+as the decoder counts the input's, against the same budget (the larger of 2^28
+and 64 per codestream byte), and the transcode is refused before a packet is
+written once they pass it.
+
 As without `-order`, POC marker segments are not written, and each tile is
 one tile-part. In a JP2 or JPH file only the codestream changes: the other
 boxes (colour, resolution, XML, UUID, ...) are kept as they were, and a JPH
@@ -245,10 +256,19 @@ broadcast, IMF. Some profiles require an order or tile-parts of their own
 transcoder does not check the rules of each profile, so it refuses to change
 the order of a codestream that declares a profile other than Profile 0 or 1.
 With `-drop_profile` it changes the order and the output declares no profile
-(Rsiz 0 for a Part 1 output, a CPF of 1 for an HTJ2K one; bit 15, Part 2, is
-kept). The output may then not meet the requirements of the input's profile.
-Asking for the order the input already has is not a change: the profile is
-kept.
+(Rsiz 0 for a Part 1 output, a CPF of 1 for an HTJ2K one). The output may then
+not meet the requirements of the input's profile. Asking for the order the
+input already has is not a change: the profile is kept.
+
+In a Part 2 codestream (Rsiz bit 15), the other Rsiz bits are Part 2
+capabilities, not a profile: they are not read as one, and `-drop_profile`
+keeps them, as it keeps the Part 2 Rsiz in a CPF.
+
+For an HTJ2K input, the profile comes from its CPF marker segment (ISO/IEC
+15444-15, A.6): CPFnum, read from all of its Pcpf words (the sum of
+Pcpf_i × 2^(16(i−1)), less one), is bits 0-11 of the Part 1 Rsiz, or the number
+of a PRF profile when those bits are 4095. So a CPFnum of 4095 or more is
+refused as a PRF profile, and named so.
 
 A PRF marker segment (ISO/IEC 15444-1:2019 and later) declares a profile
 numbered 4096 or above, next to Rsiz. No such profile is Profile 0 or 1, so an

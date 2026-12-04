@@ -1295,6 +1295,12 @@ class j2k_tile : public j2k_tile_base {
   void write_packets_direct(j2k_main_header &main_header, j2c_dst_memory &outbuf);
   void write_packets_direct(j2k_main_header &main_header, std::ofstream &outbuf);
   size_t write_packets_direct(j2k_main_header &main_header, uint8_t *dst);
+  // Counts the steps of the packet progression that write_packets_direct() and
+  // get_packet_lengths() take for this tile, as create_tile_buf() counts a decoded tile's, adds
+  // them to main_header.progression_steps, and throws once the count passes the same budget.  The
+  // transcoder writes tiles whose sizes come from its input, in an order (-order) that may be
+  // another than the input's, whose steps the decoder counted.
+  void check_write_progression_steps(j2k_main_header &main_header);
 
   // getters
   OPENHTJ2K_MAYBE_UNUSED OPENHTJ2K_NODISCARD uint16_t get_numlayers() const { return this->numlayers; }
