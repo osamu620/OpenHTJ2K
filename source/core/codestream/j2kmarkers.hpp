@@ -153,8 +153,12 @@ class CPF_marker : public j2k_marker_io_base {
   explicit CPF_marker(j2c_src_memory &in);
   int write(j2c_dst_memory &dst);
   const std::vector<uint16_t> &get_Pcpf() const { return Pcpf; }
-  // One Pcpf value: the profile of the corresponding Part 1 codestream (its Rsiz) plus one.
-  void set_Pcpf(uint16_t v);
+  // CPFnum (ISO/IEC 15444-15, A.6): the profile of the corresponding Part 1 codestream, bits 0-11 of
+  // its Rsiz, or its PRF number when those bits are 4095.  The Pcpf words hold CPFnum + 1, the low
+  // word first.  get_CPFnum() reads all of them (0 for a CPF whose value is 0, which A.6 does not
+  // allow; UINT64_MAX past 64 bits); set_CPFnum() writes as few as hold it.
+  uint64_t get_CPFnum() const;
+  void set_CPFnum(uint64_t n);
 };
 
 /********************************************************************************
