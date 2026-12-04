@@ -131,7 +131,7 @@ code-blocks were coded exactly or cut.
 | POC | read in its order | not written; packets are in the COD's progression order |
 | PPM | packet headers read from it | not written; packet headers are inline |
 | PRF | read | not written: the output declares no PRF profile (see [Progression order](#progression-order)) |
-| CPF | | written: the input's Rsiz plus one (the profile of the corresponding Part 1 codestream), for a transcode back; 1 (no profile) when `-drop_profile` changed the order |
+| CPF | | written, for a transcode back: the profile of the input (Rsiz bits 0-11) plus one, as ISO/IEC 15444-15 A.6 defines it; 1 (no profile) for a Part 2 input, whose Rsiz bits the output keeps in its own Rsiz, for a profile given in a PRF marker segment, and when `-drop_profile` changed the order |
 | PLM | | not written |
 
 The output decodes to the same image as the input in every case except these:
@@ -262,7 +262,8 @@ input already has is not a change: the profile is kept.
 
 In a Part 2 codestream (Rsiz bit 15), the other Rsiz bits are Part 2
 capabilities, not a profile: they are not read as one, and `-drop_profile`
-keeps them, as it keeps the Part 2 Rsiz in a CPF.
+keeps them. An HTJ2K output keeps them in its own Rsiz (with bit 14 set), and
+its CPF says no profile.
 
 For an HTJ2K input, the profile comes from its CPF marker segment (ISO/IEC
 15444-15, A.6): CPFnum, read from all of its Pcpf words (the sum of
@@ -336,9 +337,13 @@ decoder reconstructs the same image from the output as from the input.
   after a SigProp pass decodes differently without it. The Part 1 switches an
   earlier Part 1 to HTJ2K transcode dropped can be given back with `-Cmodes`;
   they change the bytes, not the decoded image.
-- **Header.** Rsiz comes from the input's CPF marker segment (its value less
-  one: the profile of the corresponding Part 1 codestream), or is the input's
-  without bit 14. The CAP and CPF marker segments are not written. The other
+- **Header.** Rsiz is the input's without bit 14. Unless that is a Part 2
+  Rsiz (bit 15), its profile comes from the input's CPF marker segment, read
+  from all of its words as ISO/IEC 15444-15 A.6 defines it: CPFnum, the value
+  less one, is the profile of the corresponding Part 1 codestream (Rsiz bits
+  0-11). A CPFnum of 4095 or more is a profile given in a PRF marker segment,
+  which the transcoder does not write, so the output then declares no profile.
+  The CAP and CPF marker segments are not written. The other
   marker segments are handled as in the other direction (POC and PPM are not
   written, PLT and TLM are written again).
 
