@@ -923,21 +923,30 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   hout.COD->set_Cmodes(out_style(hout.COD->get_Cmodes()));
   for (auto &c : hout.COC) c->set_Cmodes(out_style(c->get_Cmodes()));
   if (!keep_layers) hout.COD->set_number_of_layers(1);
+  // The profile of a Part 1 codestream is in bits 0-11 of its Rsiz.  An HTJ2K codestream made from
+  // one declares it in a CPF marker segment (ISO/IEC 15444-15, A.6): CPFnum is those bits, or the
+  // number of a PRF profile when they are 4095.  A Part 2 codestream (Rsiz bit 15) has no profile:
+  // its other Rsiz bits are Part 2 capabilities, which the HTJ2K output keeps in its own Rsiz.
   if (to_part1) {
-    // Rsiz without bit 14 (no CAP marker segment).  A CPF marker segment (ISO/IEC 15444-15) gives
-    // the profile of the corresponding Part 1 codestream, its Rsiz plus one: Rsiz is restored from it
-    // (the HTJ2K conformance codestreams carry the Rsiz of their Part 1 sources so), and dropped.
+    // Rsiz without bit 14 (no CAP marker segment).  A Part 2 Rsiz is kept as it is; otherwise the
+    // profile is restored from the CPF (the HTJ2K conformance codestreams carry the profiles of
+    // their Part 1 sources so).  A PRF profile (CPFnum 4095 or more) is not restored, as the
+    // transcoder writes no PRF marker segment: the output declares no profile.
     uint16_t rsiz = static_cast<uint16_t>(hout.SIZ->get_Rsiz() & ~0x4000);
-    if (hin.CPF != nullptr && hin.CPF->get_Pcpf().size() == 1 && hin.CPF->get_Pcpf()[0] >= 1
-        && ((hin.CPF->get_Pcpf()[0] - 1) & 0x4000) == 0)
-      rsiz = static_cast<uint16_t>(hin.CPF->get_Pcpf()[0] - 1);
+    if ((rsiz & 0x8000) == 0 && hin.CPF != nullptr) {
+      const uint64_t cpfnum = hin.CPF->get_CPFnum();
+      rsiz                  = static_cast<uint16_t>((cpfnum < 4095) ? cpfnum : 0);
+    }
     hout.SIZ->set_Rsiz(rsiz);
     hout.CPF.reset();
   } else {
-    // The profile of the input goes into a CPF marker segment, for a transcode back to Part 1.
+    // The profile of the input goes into a CPF marker segment, for a transcode back to Part 1: Rsiz
+    // bits 0-11, or none (0) for a Part 2 input, and for a PRF profile (bits 0-11 = 4095), as the
+    // transcoder does not carry PRF.
     const uint16_t rsiz_in = hout.SIZ->get_Rsiz();
+    const uint16_t prof    = static_cast<uint16_t>((rsiz_in & 0x8000) ? 0 : (rsiz_in & 0x0FFF));
     hout.CPF.reset(new CPF_marker());
-    hout.CPF->set_Pcpf(static_cast<uint16_t>(rsiz_in + 1));
+    hout.CPF->set_CPFnum((prof == 4095) ? 0 : prof);
     hout.SIZ->set_cap_capability();
   }
   // A profile (Rsiz bits 0-13 of a Part 1 codestream: digital cinema, broadcast, IMF, ...) may
@@ -974,16 +983,8 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   uint64_t declared = 0;
   if (hout.PRF != nullptr) {
     declared = hout.PRF->get_PRFnum();
-  } else if (to_part1 && hin.CPF != nullptr && !hin.CPF->get_Pcpf().empty()) {
-    const std::vector<uint16_t> &w = hin.CPF->get_Pcpf();
-    uint64_t sum                   = 0;
-    for (size_t i = 0; i < w.size(); ++i) {
-      if (i < 4)
-        sum |= static_cast<uint64_t>(w[i]) << (16 * i);  // four words fill the 64 bits exactly
-      else if (w[i] != 0)
-        sum = UINT64_MAX;  // past 2^64: a profile all the same
-    }
-    declared = (sum == 0) ? 0 : sum - 1;  // a Pcpf of 0 is not valid; read it as no profile
+  } else if (to_part1 && hin.CPF != nullptr && (hin.SIZ->get_Rsiz() & 0x8000) == 0) {
+    declared = hin.CPF->get_CPFnum();  // a Part 2 input has no profile: its CPF is not read
   } else {
     declared = profile_of(static_cast<uint16_t>(hin.SIZ->get_Rsiz() & ~0x4000));
   }
@@ -1013,8 +1014,7 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
       if (to_part1)
         hout.SIZ->set_Rsiz(no_profile(hout.SIZ->get_Rsiz()));
       else
-        hout.CPF->set_Pcpf(
-            static_cast<uint16_t>(no_profile(static_cast<uint16_t>(hout.CPF->get_Pcpf()[0] - 1)) + 1));
+        hout.CPF->set_CPFnum(0);  // Part 2 capabilities are in the output's Rsiz, not in its CPF
     }
     cod.set_progression_order(static_cast<uint8_t>(prog_order));
   };

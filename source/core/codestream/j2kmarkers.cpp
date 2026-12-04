@@ -365,9 +365,30 @@ int CAP_marker::write(j2c_dst_memory &dst) {
  *******************************************************************************/
 CPF_marker::CPF_marker() : j2k_marker_io_base(_CPF) { Pcpf = {0}; }
 
-void CPF_marker::set_Pcpf(uint16_t v) {
-  Pcpf   = {v};
-  Lmar   = 4;
+uint64_t CPF_marker::get_CPFnum() const {
+  uint64_t v = 0;
+  for (size_t i = 0; i < Pcpf.size(); ++i) {
+    if (i < 4)
+      v |= static_cast<uint64_t>(Pcpf[i]) << (16 * i);  // four words fill the 64 bits exactly
+    else if (Pcpf[i] != 0)
+      return UINT64_MAX;
+  }
+  return (v == 0) ? 0 : v - 1;
+}
+
+void CPF_marker::set_CPFnum(uint64_t n) {
+  // n + 1 in 16-bit words, the low word first; n = UINT64_MAX needs a fifth word.
+  Pcpf.clear();
+  if (n == UINT64_MAX) {
+    Pcpf = {0, 0, 0, 0, 1};
+  } else {
+    uint64_t v = n + 1;
+    do {
+      Pcpf.push_back(static_cast<uint16_t>(v & 0xFFFF));
+      v >>= 16;
+    } while (v != 0);
+  }
+  Lmar   = static_cast<uint16_t>(2 + 2 * Pcpf.size());
   is_set = true;
 }
 
