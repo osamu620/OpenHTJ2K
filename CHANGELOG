@@ -15,15 +15,18 @@
 - Transcoder: `-order LRCP|RLCP|RPCL|PCRL|CPRL` sets the progression order of
   the output, in both directions (library: `progression`, a
   `transcode_progression`, in `transcode_options` and
-  `transcode_to_part1_options`). The output decodes to
-  the same image in every order. An input that declares a profile other than
-  Profile 0 or 1 (Rsiz, or the CPF of an HTJ2K input: digital cinema,
-  broadcast, IMF, ...; or a PRF marker segment) is refused, since such a profile may require its own
+  `transcode_to_part1_options`). The output decodes to the same image in every
+  order. An input that declares a profile other than Profile 0 or 1 (in Rsiz,
+  in the CPF of an HTJ2K input, or in a PRF marker segment: digital cinema,
+  broadcast, IMF, ...) is refused, since such a profile may require its own
   order, unless `-drop_profile` (library: `drop_profile`) is given; the output
-  then declares no profile, and the transcoder prints a warning naming it
-  (library: `dropped_profile`). Profile 0 and 1, whose restrictions
-  (ISO/IEC 15444-1 Table A.45) set no order, are kept. The two option structs have new fields, so code
-  built against an earlier header must be rebuilt.
+  then declares no profile (Part 2 capability bits are kept), and the
+  transcoder prints a warning naming it (library: `dropped_profile`). Profile 0
+  and 1, whose restrictions (ISO/IEC 15444-1 Table A.45) set no order, are
+  kept. A tile whose packets would take more steps to write in the new order
+  than the decoder's budget allows is refused before any is written. The two
+  option structs have new fields, so code built against an earlier header must
+  be rebuilt.
 
 ## Fixed
 - Decoder: a codestream with many progression order changes (POC) in its main

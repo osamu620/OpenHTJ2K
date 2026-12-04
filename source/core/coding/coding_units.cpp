@@ -5105,6 +5105,39 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
   }
 }
 
+// The writers (write_packets_direct_impl(), get_packet_lengths()) go through one progression
+// change over every layer, resolution and component of the tile, in progression_order: its steps,
+// counted as create_tile_buf() counts a change's, are those loops (the precinct positions of the
+// position-driven orders included) and the packets they write.
+void j2k_tile::check_write_progression_steps(j2k_main_header &main_header) {
+  uint8_t max_c_NL       = 0;
+  uint64_t box_precincts = 0;
+  for (uint16_t c = 0; c < num_components; c++) {
+    max_c_NL = std::max(max_c_NL, this->tcomp[c].NL);
+    for (uint8_t r = 0; r <= this->tcomp[c].NL; r++) {
+      const j2k_resolution *res = this->tcomp[c].access_resolution(r);
+      box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
+    }
+  }
+  element_siz gPP;
+  this->find_gcd_of_precinct_size(gPP);
+  const uint64_t positions      = sat_mul(precinct_position_count(this->pos0.x, this->pos1.x, gPP.x),
+                                          precinct_position_count(this->pos0.y, this->pos1.y, gPP.y));
+  const uint64_t grid           = static_cast<uint64_t>(num_components) * (max_c_NL + 2U);
+  const uint64_t steps          = sat_add(sat_add(grid, sat_mul(numlayers, box_precincts)),
+                                          sat_mul((progression_order < 2) ? numlayers : positions, grid));
+  main_header.progression_steps = sat_add(main_header.progression_steps, steps);
+  const uint64_t max_steps      = max_progression_steps(main_header);
+  if (main_header.progression_steps > max_steps) {
+    static const char *const names[] = {"LRCP", "RLCP", "RPCL", "PCRL", "CPRL", "PRCL"};
+    open_htj2k::detail::fail(
+        "tile %u: its packets in %s would take more than %llu steps to write, the larger of 2^28 and 64 "
+        "per codestream byte — not supported.",
+        static_cast<unsigned>(this->index), (progression_order < 6) ? names[progression_order] : "?",
+        static_cast<unsigned long long>(max_steps));
+  }
+}
+
 void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
   // First of all: the rest of this function needs the tile set up.
   if (num_tile_part == 0) {
