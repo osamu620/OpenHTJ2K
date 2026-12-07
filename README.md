@@ -15,8 +15,10 @@ license.
 ## Features
 
 - **HTJ2K and Part 1**, both encode and decode. A Part 1 codestream from the
-  encoder opens in any JPEG 2000 decoder. Part 2 is partly supported (DFS,
-  ATK). Tested against the conformance codestreams of ISO/IEC 15444-4.
+  encoder opens in any JPEG 2000 decoder. Part 2 is partly supported:
+  arbitrary decompositions (DFS) and the irreversible 5/3 (ATK), in both the
+  encoder and the decoder. Tested against the conformance codestreams of
+  ISO/IEC 15444-4.
 - **Fast:** SIMD code for AVX2, AVX-512, SSE2, NEON and WebAssembly, and a
   built-in thread pool.
 - **Quality:** `Qfactor=0..100` sets the quality, much as in JPEG
@@ -32,7 +34,8 @@ license.
   and gigapixel viewers.
 - **Transcoding (experimental):** `open_htj2k_transcode` converts a Part 1 file
   to HTJ2K, and HTJ2K back to Part 1 with its quality layers, without decoding
-  the image ([transcoder](docs/cli_transcoder.md)).
+  the image, and can change the progression order
+  ([transcoder](docs/cli_transcoder.md)).
 
 Lossless coding of a 4096×2160 8-bit RGB frame on one thread
 ([how this was measured](docs/benchmarks.md)):
@@ -67,6 +70,13 @@ libtiff, which CMake finds by itself. The tools are in `build/bin/`. For other
 platforms and build options, see [docs/building.md](docs/building.md); for
 the WebAssembly build, [docs/wasm.md](docs/wasm.md).
 
+OpenHTJ2K is also in [vcpkg](https://vcpkg.io/):
+
+```bash
+vcpkg install openhtj2k            # the library
+vcpkg install "openhtj2k[tools]"   # with the command-line tools
+```
+
 ## Quick start
 
 ```bash
@@ -80,7 +90,7 @@ open_htj2k_dec -i out.jph -o half.ppm -reduce 1              # half the width an
 
 Each tool lists its options with `-h`. To run them from the build tree, use
 `./build/bin/open_htj2k_enc`. Full references: [encoder](docs/cli_encoder.md),
-[decoder](docs/cli_decoder.md).
+[decoder](docs/cli_decoder.md), [transcoder](docs/cli_transcoder.md).
 
 ## Using the library
 
@@ -97,7 +107,7 @@ covers threads, errors and warnings.
 | Topic | Document |
 |---|---|
 | Building and installing | [docs/building.md](docs/building.md) |
-| Encoder and decoder options | [docs/cli_encoder.md](docs/cli_encoder.md), [docs/cli_decoder.md](docs/cli_decoder.md) |
+| Encoder, decoder and transcoder options | [docs/cli_encoder.md](docs/cli_encoder.md), [docs/cli_decoder.md](docs/cli_decoder.md), [docs/cli_transcoder.md](docs/cli_transcoder.md) |
 | What `Qfactor` does | [docs/qfactor.md](docs/qfactor.md) |
 | The C++ API | [docs/library.md](docs/library.md) |
 | WebAssembly: decoding in the browser and Node.js | [docs/wasm.md](docs/wasm.md) |
