@@ -1,4 +1,16 @@
-# [Unreleased]
+# [0.31.0] - 2026-12-07
+
+Part 2 encoding, and a choice of progression order in the transcoder. The
+encoder writes two ISO/IEC 15444-2 extensions: arbitrary decompositions (DFS),
+with levels transformed horizontally only, as for 4:2:2 video with 512 x 8
+code-blocks, and the irreversible 5/3 (ATK). The transcoder's new `-order` sets
+the progression order of its output, in both directions. The decoder now
+refuses a codestream whose progression order changes would take too many steps
+before it sets up any tile, and counts the loops over tile-components without
+samples against its step budget. The experimental `-rate` option is removed.
+
+Encoded, decoded and transcoded output are byte-identical to 0.30.0 for every
+option that 0.30.0 has, except `-rate`.
 
 ## Added
 - Encoder: two ISO/IEC 15444-2 (Part 2) extensions. `Ckernel=irrev53`
