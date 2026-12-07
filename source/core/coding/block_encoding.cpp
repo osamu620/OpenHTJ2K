@@ -33,7 +33,6 @@
 #include "coding_units.hpp"
 #include "coding_local.hpp"
 #include "mq_encoder.hpp"
-#include "ht_rate_control.hpp"
 #include "EBCOTtables.hpp"
 #include "ebcot_context.hpp"
 #include "ebcot_sig_lut9.hpp"
@@ -122,22 +121,6 @@ EBCOT_ENC_INLINE void code_refinement(raw_encoder &raw, uint32_t, uint32_t, uint
   raw.put(bit);
 }
 
-// Rate control (the Rd template parameter): the decrease of a sample's squared error, in
-// doubled units ((2m + 1) is twice the true value m + 1/2), when it becomes significant at
-// bit-plane p (from 0 to the mid-point 3 * 2^p of its interval) and when its bit p is
-// refined (from the mid-point at p + 1 to the one at p).  m < 2^30, so the terms fit.
-EBCOT_ENC_INLINE double gain_significant(uint32_t m, uint32_t p) {
-  const int64_t t = 2 * static_cast<int64_t>(m) + 1;
-  const int64_t e = t - (static_cast<int64_t>(3) << p);
-  return static_cast<double>(t * t - e * e);
-}
-EBCOT_ENC_INLINE double gain_refined(uint32_t m, uint32_t p) {
-  const int64_t t  = 2 * static_cast<int64_t>(m) + 1;
-  const int64_t eb = t - ((2 * static_cast<int64_t>(m >> (p + 1)) + 1) << (p + 1));
-  const int64_t ea = t - ((2 * static_cast<int64_t>(m >> p) + 1) << p);
-  return static_cast<double>(eb * eb - ea * ea);
-}
-
 // Stripe row i of the column at wp becomes significant in this bit-plane: codes
 // its sign, sets σ and χ in the column's register word w and updates the
 // neighbouring words.
@@ -151,9 +134,9 @@ EBCOT_ENC_INLINE void encode_new_significance(Coder &coder, const enc_setup &st,
 
 // One sample of the significance propagation pass: coded if insignificant with a
 // significant neighbour.
-template <bool Causal, bool Rd, class Coder>
+template <bool Causal, class Coder>
 EBCOT_ENC_INLINE void sigprop_sample(Coder &coder, const enc_setup &st, uint32_t *wp, uint32_t &w,
-                                     const int32_t *col, uint32_t i, uint32_t p, double &dd) {
+                                     const int32_t *col, uint32_t i, uint32_t p) {
   if (w & ebcot::sigma_bit(i)) return;
   const uint32_t nb = ebcot::sigma_neighbourhood(w, i, Causal);
   if (nb == 0) return;
@@ -161,80 +144,69 @@ EBCOT_ENC_INLINE void sigprop_sample(Coder &coder, const enc_setup &st, uint32_t
   const uint32_t s   = static_cast<uint32_t>(col[i * st.sample_stride]);
   const uint32_t bit = (s >> p) & 1u;
   code_significance(coder, st, nb, bit);
-  if (bit) {
-    encode_new_significance<Causal>(coder, st, wp, w, i, s >> 31);
-    if (Rd) dd += gain_significant(s & 0x7FFFFFFFu, p);
-  }
+  if (bit) encode_new_significance<Causal>(coder, st, wp, w, i, s >> 31);
 }
 
 // One sample of the magnitude refinement pass: coded if it was significant before
 // this bit-plane (σ = 1, π = 0).
-template <bool Causal, bool Rd, class Coder>
+template <bool Causal, class Coder>
 EBCOT_ENC_INLINE void magref_sample(Coder &coder, const enc_setup &st, uint32_t &w, uint32_t todo,
-                                    const int32_t *col, uint32_t i, uint32_t p, double &dd) {
+                                    const int32_t *col, uint32_t i, uint32_t p) {
   if ((todo & ebcot::sigma_bit(i)) == 0) return;
-  const uint32_t s = static_cast<uint32_t>(col[i * st.sample_stride]);
-  code_refinement<Causal>(coder, w, i, (s >> p) & 1u);
+  code_refinement<Causal>(coder, w, i, (static_cast<uint32_t>(col[i * st.sample_stride]) >> p) & 1u);
   w |= ebcot::sigma_bar_bit(i);
-  if (Rd) dd += gain_refined(s & 0x7FFFFFFFu, p);
 }
 
 // One sample of the cleanup pass: coded if neither significant nor coded by this
 // bit-plane's significance propagation pass.
-template <bool Causal, bool Rd>
+template <bool Causal>
 EBCOT_ENC_INLINE void cleanup_sample(mq_encoder &mq, const enc_setup &st, uint32_t *wp, uint32_t &w,
-                                     const int32_t *col, uint32_t i, uint32_t p, double &dd) {
+                                     const int32_t *col, uint32_t i, uint32_t p) {
   if (w & (ebcot::sigma_bit(i) | ebcot::pi_bit(i))) return;
   const uint32_t s   = static_cast<uint32_t>(col[i * st.sample_stride]);
   const uint32_t bit = (s >> p) & 1u;
   mq.encode(st.sig_lut[ebcot::sigma_neighbourhood(w, i, Causal)], bit);
-  if (bit) {
-    encode_new_significance<Causal>(mq, st, wp, w, i, s >> 31);
-    if (Rd) dd += gain_significant(s & 0x7FFFFFFFu, p);
-  }
+  if (bit) encode_new_significance<Causal>(mq, st, wp, w, i, s >> 31);
 }
 
 // Each pass walks the stripes; a full stripe (4 rows) is unrolled so that every
 // row's bit positions are constants, and a final partial stripe takes a loop.
-template <bool Causal, bool Rd, class Coder, bool Full>
+template <bool Causal, class Coder, bool Full>
 EBCOT_ENC_INLINE void sigprop_stripe(Coder &coder, const enc_setup &st, uint32_t *wp, const int32_t *sp,
-                                     uint32_t rows, uint32_t p, double &dd) {
+                                     uint32_t rows, uint32_t p) {
   for (uint32_t x = 0; x < st.width; ++x, ++wp) {
     uint32_t w = *wp;
     if ((w & ebcot::SIGMA_WINDOW) == 0) continue;  // no significant neighbour: nothing to code
     const int32_t *col = sp + x;
     if (Full) {
-      sigprop_sample<Causal, Rd>(coder, st, wp, w, col, 0, p, dd);
-      sigprop_sample<Causal, Rd>(coder, st, wp, w, col, 1, p, dd);
-      sigprop_sample<Causal, Rd>(coder, st, wp, w, col, 2, p, dd);
-      sigprop_sample<Causal, Rd>(coder, st, wp, w, col, 3, p, dd);
+      sigprop_sample<Causal>(coder, st, wp, w, col, 0, p);
+      sigprop_sample<Causal>(coder, st, wp, w, col, 1, p);
+      sigprop_sample<Causal>(coder, st, wp, w, col, 2, p);
+      sigprop_sample<Causal>(coder, st, wp, w, col, 3, p);
     } else {
-      for (uint32_t i = 0; i < rows; ++i) sigprop_sample<Causal, Rd>(coder, st, wp, w, col, i, p, dd);
+      for (uint32_t i = 0; i < rows; ++i) sigprop_sample<Causal>(coder, st, wp, w, col, i, p);
     }
     *wp = w;
   }
 }
 
-// The passes return the decrease of the squared error they make with Rd, 0 otherwise.
-template <bool Causal, bool Rd, class Coder>
-EBCOT_ENC_NOINLINE double encode_sigprop(const enc_setup &st, uint32_t p, Coder &coder_io) {
+template <bool Causal, class Coder>
+EBCOT_ENC_NOINLINE void encode_sigprop(const enc_setup &st, uint32_t p, Coder &coder_io) {
   Coder coder = coder_io;  // the coder state stays in registers for the whole pass
-  double dd   = 0;
   for (uint32_t y0 = 0, s = 0; y0 < st.height; y0 += 4, ++s) {
     uint32_t *wp      = st.ctx + (s + 1) * st.ctx_stride + 1;
     const int32_t *sp = st.samples + y0 * st.sample_stride;
     if (st.height - y0 >= 4)
-      sigprop_stripe<Causal, Rd, Coder, true>(coder, st, wp, sp, 4, p, dd);
+      sigprop_stripe<Causal, Coder, true>(coder, st, wp, sp, 4, p);
     else
-      sigprop_stripe<Causal, Rd, Coder, false>(coder, st, wp, sp, st.height - y0, p, dd);
+      sigprop_stripe<Causal, Coder, false>(coder, st, wp, sp, st.height - y0, p);
   }
   coder_io = coder;
-  return dd;
 }
 
-template <bool Causal, bool Rd, class Coder, bool Full>
+template <bool Causal, class Coder, bool Full>
 EBCOT_ENC_INLINE void magref_stripe(Coder &coder, const enc_setup &st, uint32_t *wp, const int32_t *sp,
-                                    uint32_t rows, uint32_t p, double &dd) {
+                                    uint32_t rows, uint32_t p) {
   for (uint32_t x = 0; x < st.width; ++x, ++wp) {
     uint32_t w = *wp;
     // Samples that were significant before this bit-plane: σ = 1 and π = 0.
@@ -242,40 +214,37 @@ EBCOT_ENC_INLINE void magref_stripe(Coder &coder, const enc_setup &st, uint32_t 
     if (todo == 0) continue;
     const int32_t *col = sp + x;
     if (Full) {
-      magref_sample<Causal, Rd>(coder, st, w, todo, col, 0, p, dd);
-      magref_sample<Causal, Rd>(coder, st, w, todo, col, 1, p, dd);
-      magref_sample<Causal, Rd>(coder, st, w, todo, col, 2, p, dd);
-      magref_sample<Causal, Rd>(coder, st, w, todo, col, 3, p, dd);
+      magref_sample<Causal>(coder, st, w, todo, col, 0, p);
+      magref_sample<Causal>(coder, st, w, todo, col, 1, p);
+      magref_sample<Causal>(coder, st, w, todo, col, 2, p);
+      magref_sample<Causal>(coder, st, w, todo, col, 3, p);
     } else {
-      for (uint32_t i = 0; i < rows; ++i) magref_sample<Causal, Rd>(coder, st, w, todo, col, i, p, dd);
+      for (uint32_t i = 0; i < rows; ++i) magref_sample<Causal>(coder, st, w, todo, col, i, p);
     }
     *wp = w;
   }
 }
 
-template <bool Causal, bool Rd, class Coder>
-EBCOT_ENC_NOINLINE double encode_magref(const enc_setup &st, uint32_t p, Coder &coder_io) {
+template <bool Causal, class Coder>
+EBCOT_ENC_NOINLINE void encode_magref(const enc_setup &st, uint32_t p, Coder &coder_io) {
   Coder coder = coder_io;
-  double dd   = 0;
   for (uint32_t y0 = 0, s = 0; y0 < st.height; y0 += 4, ++s) {
     uint32_t *wp      = st.ctx + (s + 1) * st.ctx_stride + 1;
     const int32_t *sp = st.samples + y0 * st.sample_stride;
     if (st.height - y0 >= 4)
-      magref_stripe<Causal, Rd, Coder, true>(coder, st, wp, sp, 4, p, dd);
+      magref_stripe<Causal, Coder, true>(coder, st, wp, sp, 4, p);
     else
-      magref_stripe<Causal, Rd, Coder, false>(coder, st, wp, sp, st.height - y0, p, dd);
+      magref_stripe<Causal, Coder, false>(coder, st, wp, sp, st.height - y0, p);
   }
   coder_io = coder;
-  return dd;
 }
 
-template <bool Causal, bool Rd>
-EBCOT_ENC_NOINLINE double encode_cleanup(const enc_setup &st, uint32_t p, mq_encoder &mq_io) {
+template <bool Causal>
+EBCOT_ENC_NOINLINE void encode_cleanup(const enc_setup &st, uint32_t p, mq_encoder &mq_io) {
   // Run mode needs all four samples' neighbourhoods insignificant; a vertically
   // causal neighbourhood does not see the row below the stripe.
   constexpr uint32_t run_mask = Causal ? ebcot::SIGMA_RUN_CAUSAL : ebcot::SIGMA_WINDOW;
   mq_encoder mq               = mq_io;
-  double dd                   = 0;
   for (uint32_t y0 = 0, s = 0; y0 < st.height; y0 += 4, ++s) {
     uint32_t *wp      = st.ctx + (s + 1) * st.ctx_stride + 1;
     const int32_t *sp = st.samples + y0 * st.sample_stride;
@@ -302,15 +271,14 @@ EBCOT_ENC_NOINLINE double encode_cleanup(const enc_setup &st, uint32_t p, mq_enc
           mq.encode(LABEL_RUN, 1);
           mq.encode(LABEL_UNI, first >> 1);
           mq.encode(LABEL_UNI, first & 1u);
-          const uint32_t sf = static_cast<uint32_t>(col[first * st.sample_stride]);
-          encode_new_significance<Causal>(mq, st, wp, w, first, sf >> 31);
-          if (Rd) dd += gain_significant(sf & 0x7FFFFFFFu, p);
+          encode_new_significance<Causal>(mq, st, wp, w, first,
+                                          static_cast<uint32_t>(col[first * st.sample_stride]) >> 31);
           r = first + 1;
         }
-        if (r == 0) cleanup_sample<Causal, Rd>(mq, st, wp, w, col, 0, p, dd);
-        if (r <= 1) cleanup_sample<Causal, Rd>(mq, st, wp, w, col, 1, p, dd);
-        if (r <= 2) cleanup_sample<Causal, Rd>(mq, st, wp, w, col, 2, p, dd);
-        if (r <= 3) cleanup_sample<Causal, Rd>(mq, st, wp, w, col, 3, p, dd);
+        if (r == 0) cleanup_sample<Causal>(mq, st, wp, w, col, 0, p);
+        if (r <= 1) cleanup_sample<Causal>(mq, st, wp, w, col, 1, p);
+        if (r <= 2) cleanup_sample<Causal>(mq, st, wp, w, col, 2, p);
+        if (r <= 3) cleanup_sample<Causal>(mq, st, wp, w, col, 3, p);
         *wp = w & ~ebcot::PI_ALL;
       }
     } else {
@@ -318,24 +286,114 @@ EBCOT_ENC_NOINLINE double encode_cleanup(const enc_setup &st, uint32_t p, mq_enc
       for (uint32_t x = 0; x < st.width; ++x, ++wp) {
         uint32_t w         = *wp;
         const int32_t *col = sp + x;
-        for (uint32_t i = 0; i < rows; ++i) cleanup_sample<Causal, Rd>(mq, st, wp, w, col, i, p, dd);
+        for (uint32_t i = 0; i < rows; ++i) cleanup_sample<Causal>(mq, st, wp, w, col, i, p);
         *wp = w & ~ebcot::PI_ALL;
       }
     }
   }
   mq_io = mq;
-  return dd;
 }
 
-// Codes pass k (0 SPP, 1 MRP, 2 cleanup) of bit-plane p; returns the decrease of the
-// squared error with Rd.
-template <bool Causal, bool Rd>
-double encode_pass(const enc_setup &st, uint32_t k, uint32_t p, bool is_raw, mq_encoder &mq,
-                   raw_encoder &raw) {
-  if (k == 0)
-    return is_raw ? encode_sigprop<Causal, Rd>(st, p, raw) : encode_sigprop<Causal, Rd>(st, p, mq);
-  if (k == 1) return is_raw ? encode_magref<Causal, Rd>(st, p, raw) : encode_magref<Causal, Rd>(st, p, mq);
-  return encode_cleanup<Causal, Rd>(st, p, mq);
+// Codes pass k (0 SPP, 1 MRP, 2 cleanup) of bit-plane p.
+template <bool Causal>
+void encode_pass(const enc_setup &st, uint32_t k, uint32_t p, bool is_raw, mq_encoder &mq,
+                 raw_encoder &raw) {
+  if (k == 0) {
+    if (is_raw)
+      encode_sigprop<Causal>(st, p, raw);
+    else
+      encode_sigprop<Causal>(st, p, mq);
+  } else if (k == 1) {
+    if (is_raw)
+      encode_magref<Causal>(st, p, raw);
+    else
+      encode_magref<Causal>(st, p, mq);
+  } else {
+    encode_cleanup<Causal>(st, p, mq);
+  }
+}
+
+// Prefixes for quality layers (a code-block with a p1_cut_record that asks for them): a cut
+// that a later layer continues keeps the shortest prefix of the coded data that decodes it,
+// p1_cut_point::pre.  At the end of every pass that does not end its codeword segment, the
+// encoder takes a probe of its coder; once the code-block's data are final, the probes give
+// the prefixes.
+struct p1_prefix_probe {
+  enum : uint8_t { MQ, MQ_ANY, RAW } kind = MQ;
+  uint8_t n                               = 0;   // MQ: bytes of the interval's upper end, from `at`
+  uint8_t b[8]                            = {};  // MQ: those bytes
+  uint32_t seg_start                      = 0;   // where the pass's segment starts
+  uint32_t at = 0;  // MQ: first byte the upper end can differ in; RAW: bytes needed
+};
+
+// Scratch (per thread) for the probes of n passes.
+p1_prefix_probe *p1_probe_buffer(uint32_t n) {
+  static thread_local std::vector<p1_prefix_probe> probes;
+  if (probes.size() < n) probes.resize(n);
+  return probes.data();
+}
+
+// Takes the probe of a pass that does not end its segment, which starts at seg_start in the
+// code-block's data and at seg in the coder's buffer, from the coder of the pass (raw:
+// BYPASS).  False if the probe does not fit.
+bool p1_take_probe(p1_prefix_probe &pr, uint32_t seg_start, uint8_t *seg, bool raw_pass,
+                   const mq_encoder &mq, const raw_encoder &raw) {
+  pr.seg_start = seg_start;
+  if (raw_pass) {
+    pr.kind = p1_prefix_probe::RAW;
+    pr.at   = seg_start + raw.needed_bytes();
+    return true;
+  }
+  mq_encoder t        = mq;  // writes where the coder has yet to
+  const uint32_t from = t.settled_bytes();
+  const uint32_t to   = t.upper_end();
+  if (to == 0) {
+    pr.kind = p1_prefix_probe::MQ_ANY;
+    return true;
+  }
+  if (to - from > sizeof(pr.b)) {
+    open_htj2k::detail::warn("Part 1 code-block: a %u-byte interval end.", to - from);
+    return false;
+  }
+  pr.kind = p1_prefix_probe::MQ;
+  pr.at   = seg_start + from;
+  pr.n    = static_cast<uint8_t>(to - from);
+  std::memcpy(pr.b, seg + from, pr.n);
+  return true;
+}
+
+// Sets pre of every pass from the probes, once the code-block's data (len bytes) are final.
+// A segment cut after L bytes decodes as if 0xFF bytes followed (D.4.1); see
+// mq_encoder::upper_end().
+void p1_find_prefixes(p1_cut_point *passes, const p1_prefix_probe *probes, uint32_t num_passes,
+                      const uint8_t *data, uint32_t len) {
+  uint32_t seg_end = len;  // end of the segment of the passes below
+  for (uint32_t q = num_passes; q-- > 0;) {
+    p1_cut_point &pt = passes[q];
+    if (pt.ends_segment) {
+      seg_end = pt.pre = pt.keep;
+      continue;
+    }
+    const p1_prefix_probe &pr = probes[q];
+    uint32_t pre              = seg_end;
+    if (pr.kind == p1_prefix_probe::MQ_ANY) {
+      pre = std::min(pr.seg_start + 1, seg_end);  // any cut decodes; keep one byte
+    } else if (pr.kind == p1_prefix_probe::RAW) {
+      // The bytes that hold the pass's bits, less a final 0xFF, which reads as the fill.
+      pre = std::min(pr.at, seg_end);
+      if (pre > pr.seg_start && data[pre - 1] == 0xFFu) --pre;
+    } else {
+      for (uint32_t j = 0; j < pr.n; ++j) {
+        const uint32_t i = pr.at + j;
+        const uint8_t v  = (i < seg_end) ? data[i] : 0xFFu;
+        if (v != pr.b[j]) {
+          pre = std::min(i + 1, seg_end);
+          break;
+        }
+      }
+    }
+    pt.pre = pre;
+  }
 }
 
 }  // namespace
@@ -366,9 +424,8 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
   const uint32_t width  = block->size.x;
   const uint32_t height = block->size.y;
   const size_t stride   = block->blksampl_stride;
-  ht_rd_info *const rd  = block->rd;  // rate control: record every pass as a truncation point
-  uint32_t or_mag       = 0;
-  double D              = 0;  // with rd: the squared error left (doubled units, as ht_rd_plane)
+  p1_cut_record *const rec = block->cuts;  // the transcoder's: a truncation point per pass
+  uint32_t or_mag          = 0;
   for (uint32_t y = 0; y < height; ++y) {
     int32_t *sp = block->sample_buf + y * stride;
     for (uint32_t x = 0; x < width; ++x) {
@@ -379,10 +436,6 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
         const uint32_t m = (v >> 1) + 1;
         out              = m | ((v & 1u) << 31);
         or_mag |= m;
-        if (rd != nullptr) {
-          const int64_t t = 2 * static_cast<int64_t>(m) + 1;
-          D += static_cast<double>(t * t);
-        }
       }
       sp[x] = static_cast<int32_t>(out);
     }
@@ -443,18 +496,16 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
   const bool erterm    = (modes & ERTERM) != 0;
   const bool segmark   = (modes & SEGMARK) != 0;
 
-  // The most significant bit-plane has a cleanup pass only.  With rate control the
-  // passes stop at the cleanup pass of bit-plane rd->p_coded: the cut never reaches below.
-  const uint32_t p_low      = (rd != nullptr) ? std::min<uint32_t>(rd->p_coded, msb_len - 1) : 0;
+  // The most significant bit-plane has a cleanup pass only.  With a record the passes stop
+  // at the cleanup pass of bit-plane rec->p_coded: no cut reaches below.
+  const uint32_t p_low      = (rec != nullptr) ? std::min<uint32_t>(rec->p_coded, msb_len - 1) : 0;
   const uint32_t num_passes = 3 * (msb_len - p_low) - 2;
   block->ensure_pass_capacity(static_cast<uint8_t>(num_passes));
-  if (rd != nullptr) {
-    rd->D2zero    = D;
-    rd->p1        = MAKE_UNIQUE<p1_rd_pass[]>(num_passes);
-    rd->p1_passes = static_cast<uint8_t>(num_passes);
-    rd->p1_zbp    = static_cast<uint8_t>(Mb - msb_len);
+  if (rec != nullptr) {
+    rec->points     = MAKE_UNIQUE<p1_cut_point[]>(num_passes);
+    rec->num_points = static_cast<uint8_t>(num_passes);
   }
-  p1_prefix_probe *const probes = (rd != nullptr && rd->p1_prefix) ? p1_probe_buffer(num_passes) : nullptr;
+  p1_prefix_probe *const probes = (rec != nullptr && rec->prefixes) ? p1_probe_buffer(num_passes) : nullptr;
   mq_encoder mq(out_buf);
   mq.init_states_for_all_contexts();
   raw_encoder raw;
@@ -472,13 +523,10 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
         segment_open = true;
       }
       if (reset && z > 0) mq.init_states_for_all_contexts();
-      if (rd != nullptr)
-        D -= causal ? encode_pass<true, true>(st, k, p, is_raw, mq, raw)
-                    : encode_pass<false, true>(st, k, p, is_raw, mq, raw);
-      else if (causal)
-        encode_pass<true, false>(st, k, p, is_raw, mq, raw);
+      if (causal)
+        encode_pass<true>(st, k, p, is_raw, mq, raw);
       else
-        encode_pass<false, false>(st, k, p, is_raw, mq, raw);
+        encode_pass<false>(st, k, p, is_raw, mq, raw);
       if (k == 2 && segmark) {  // the segmentation symbol 1010 (D.5)
         mq.encode(LABEL_UNI, 1);
         mq.encode(LABEL_UNI, 0);
@@ -509,13 +557,12 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
       // sum over each segment's passes.
       block->pass_length[z] = seg_len;
 
-      // Rate control: where a cut after this pass ends.  A terminated pass ends its
+      // With a record: where a cut after this pass ends.  A terminated pass ends its
       // segment; otherwise a copy of the coder terminates the segment here, into the
       // bytes the real coder has yet to write, and the bytes it changes are kept.
-      if (rd != nullptr) {
-        p1_rd_pass &pt  = rd->p1[z];
-        pt.D            = D;
-        pt.ends_segment = terminate;
+      if (rec != nullptr) {
+        p1_cut_point &pt = rec->points[z];
+        pt.ends_segment  = terminate;
         if (terminate) {
           pt.keep     = len;
           pt.tail_len = 0;
@@ -535,7 +582,7 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
           pt.keep     = len + settled;
           pt.tail_len = static_cast<uint8_t>(end - settled);
           if (pt.tail_len > sizeof(pt.tail)) {
-            open_htj2k::detail::warn("Part 1 rate control: a %u-byte termination.", pt.tail_len);
+            open_htj2k::detail::warn("Part 1 code-block: a %u-byte termination.", pt.tail_len);
             return -1;
           }
           std::memcpy(pt.tail, seg + settled, pt.tail_len);
@@ -545,7 +592,7 @@ int32_t ebcot_encode(j2k_codeblock *const block, const uint8_t ROIshift) noexcep
     }
   }
 
-  if (probes != nullptr) p1_find_prefixes(rd->p1.get(), probes, num_passes, out_buf, len);
+  if (probes != nullptr) p1_find_prefixes(rec->points.get(), probes, num_passes, out_buf, len);
 
   block->pass_length_count = static_cast<uint8_t>(num_passes);
   block->set_compressed_data(out_buf, static_cast<uint16_t>(len), 0);

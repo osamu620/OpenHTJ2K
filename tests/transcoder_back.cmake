@@ -6,11 +6,11 @@
 #
 # The Part 1 input (INPUT, or made by the encoder from ENC_IN and ENC_ARGS, separated by @@) is transcoded
 # into HTJ2K with -layers keep, and the result back into Part 1 with BACK_ARGS.  The decode of the result
-# must be that of the input.  With BYTES=1 the result must be the input, byte for byte: the encoder cuts
-# the layers of a Part 1 code-block as the transcoder does (the shortest prefix of the coded data for a
-# cut that a later layer continues, a terminated last cut), so a transcode back with the input's
-# code-block style gives the encoder's own codestream.  That checks every layer of every code-block,
-# which the decoder (it decodes all layers) cannot.
+# must be that of the input.  With BYTES=1 the result must be the input, byte for byte: for an input whose
+# Part 1 code-blocks are cut into layers as the transcoder cuts them (the shortest prefix of the coded data
+# for a cut that a later layer continues, a terminated last cut), as in the codestreams of
+# tests/data/encoded, a transcode back with the input's code-block style gives the input.  That checks
+# every layer of every code-block, which the decoder (it decodes all layers) cannot.
 cmake_minimum_required(VERSION 3.13)
 
 file(REMOVE_RECURSE "${WORK}")

@@ -134,32 +134,34 @@ if(TARGET open_htj2k_transcode)
          ENC_ARGS "Cmodes=0@@Creversible=yes@@Clevels=10@@Stiles={1,1}")
   set_tests_properties(tc_many_tiles_budget PROPERTIES TIMEOUT 600)
 
-  # Streams the OpenHTJ2K encoder makes with the Part 1 block coder: rates (blocks cut inside a
-  # bit-plane), layers, every code-block style switch, Qfactor, lossless, 16 bit, block sizes,
-  # levels, tiles, SOP/EPH and a precinct/progression change.
+  # Part 1 streams of the OpenHTJ2K encoder: lossy ones of kodim23 (and of a 16-bit image) with
+  # code-blocks cut inside a bit-plane, in tests/data/encoded (made by an earlier version), with
+  # layers, every code-block style switch, block sizes, levels, tiles, SOP/EPH and a
+  # precinct/progression change; and streams the encoder makes here: Qfactor and lossless.
   set(_K ${_tc_ref}/kodim23.ppm)
   set(_W ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/rgb16_full_range.ppm)
-  tc_add(gen_rate1       ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@1")
-  tc_add(gen_rate025     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@0.25")
-  tc_add(gen_rate2       ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@2")
-  tc_add(gen_layers3     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@0.25,0.5,1")
-  tc_add(gen_layers5     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@0.1,0.25,0.5,1,2")
-  tc_add(gen_bypass      ENC_IN ${_K} ENC_ARGS "Cmodes=BYPASS@@-rate@@1")
-  tc_add(gen_reset       ENC_IN ${_K} ENC_ARGS "Cmodes=RESET@@-rate@@1")
-  tc_add(gen_restart     ENC_IN ${_K} ENC_ARGS "Cmodes=RESTART@@-rate@@1")
-  tc_add(gen_causal      ENC_IN ${_K} ENC_ARGS "Cmodes=CAUSAL@@-rate@@1")
-  tc_add(gen_erterm      ENC_IN ${_K} ENC_ARGS "Cmodes=ERTERM@@-rate@@1")
-  tc_add(gen_segmark     ENC_IN ${_K} ENC_ARGS "Cmodes=SEGMARK@@-rate@@1")
-  tc_add(gen_all_modes   ENC_IN ${_K} ENC_ARGS "Cmodes=BYPASS|RESET|RESTART|CAUSAL|ERTERM|SEGMARK@@-rate@@1")
-  tc_add(gen_all_layers  ENC_IN ${_K} ENC_ARGS "Cmodes=BYPASS|RESET|RESTART|CAUSAL|ERTERM|SEGMARK@@-rate@@0.25,0.5,1")
+  set(_E ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/encoded)
+  tc_add(gen_1bpp        INPUT ${_E}/p1_1bpp.j2c)
+  tc_add(gen_025bpp      INPUT ${_E}/p1_025bpp.j2c)
+  tc_add(gen_2bpp        INPUT ${_E}/p1_2bpp.j2c)
+  tc_add(gen_layers3     INPUT ${_E}/p1_layers3.j2c)
+  tc_add(gen_layers5     INPUT ${_E}/p1_layers5.j2c)
+  tc_add(gen_bypass      INPUT ${_E}/p1_bypass.j2c)
+  tc_add(gen_reset       INPUT ${_E}/p1_reset.j2c)
+  tc_add(gen_restart     INPUT ${_E}/p1_restart.j2c)
+  tc_add(gen_causal      INPUT ${_E}/p1_causal.j2c)
+  tc_add(gen_erterm      INPUT ${_E}/p1_erterm.j2c)
+  tc_add(gen_segmark     INPUT ${_E}/p1_segmark.j2c)
+  tc_add(gen_all_modes   INPUT ${_E}/p1_all_modes.j2c)
+  tc_add(gen_all_layers  INPUT ${_E}/p1_all_modes_layers3.j2c)
   tc_add(gen_qfactor     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Qfactor=50")
   tc_add(gen_lossless    ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Creversible=yes")
-  tc_add(gen_16bit       ENC_IN ${_W} ENC_ARGS "Cmodes=0@@-rate@@2")
-  tc_add(gen_cblk32      ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Cblk={32,32}@@-rate@@1")
-  tc_add(gen_levels2     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Clevels=2@@-rate@@1")
-  tc_add(gen_tiles       ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Stiles={256,256}@@-rate@@1")
-  tc_add(gen_sop_eph     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Cuse_sop=yes@@Cuse_eph=yes@@-rate@@1")
-  tc_add(gen_rpcl_prec   ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Corder=RPCL@@Cprecincts={256,256}{128,128}@@-rate@@1")
+  tc_add(gen_16bit       INPUT ${_E}/p1_16bit_2bpp.j2c)
+  tc_add(gen_cblk32      INPUT ${_E}/p1_cblk32.j2c)
+  tc_add(gen_levels2     INPUT ${_E}/p1_levels2.j2c)
+  tc_add(gen_tiles       INPUT ${_E}/p1_tiles256.j2c)
+  tc_add(gen_sop_eph     INPUT ${_E}/p1_sop_eph.j2c)
+  tc_add(gen_rpcl_prec   INPUT ${_E}/p1_rpcl_prec256.j2c)
 
   # -layers keep: the layers of the input, kept with placeholder passes (WG1 N101237).  The decode must
   # be the Part 1 decode, and the output must not depend on the thread count.  The conformance streams
@@ -168,15 +170,14 @@ if(TARGET open_htj2k_transcode)
   foreach(_c p0_02 p0_03 p0_05 p0_07 p0_08 p0_10 p0_15 p0_16 p1_01 p1_02 p1_03 p1_05)
     tc_add(layers_keep_${_c} INPUT ${CONFORMANCE_DATA_DIR}/${_c}.j2k TRANS_ARGS "-layers@@keep")
   endforeach()
-  set(_L12 "0.05,0.1,0.15,0.2,0.3,0.4,0.5,0.7,1,1.5,2,3")
-  tc_add(layers_keep_gen3      ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@0.25,0.5,1" TRANS_ARGS "-layers@@keep")
-  tc_add(layers_keep_gen12     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@${_L12}" TRANS_ARGS "-layers@@keep")
-  tc_add(layers_keep_all_modes ENC_IN ${_K} ENC_ARGS "Cmodes=BYPASS|RESET|RESTART|CAUSAL|ERTERM|SEGMARK@@-rate@@${_L12}"
+  tc_add(layers_keep_gen3      INPUT ${_E}/p1_layers3.j2c TRANS_ARGS "-layers@@keep")
+  tc_add(layers_keep_gen12     INPUT ${_E}/p1_layers12.j2c TRANS_ARGS "-layers@@keep")
+  tc_add(layers_keep_all_modes INPUT ${_E}/p1_all_modes_layers12.j2c
          TRANS_ARGS "-layers@@keep")
-  tc_add(layers_keep_tiles     ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Stiles={64,64}@@-rate@@0.25,0.5,1,2" TRANS_ARGS "-layers@@keep")
-  tc_add(layers_keep_rpcl_prec ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Corder=RPCL@@Cprecincts={64,64},{32,32}@@-rate@@0.1,0.3,0.6,1.2"
+  tc_add(layers_keep_tiles     INPUT ${_E}/p1_tiles64_layers4.j2c TRANS_ARGS "-layers@@keep")
+  tc_add(layers_keep_rpcl_prec INPUT ${_E}/p1_rpcl_prec_layers4.j2c
          TRANS_ARGS "-layers@@keep")
-  tc_add(layers_keep_sop_eph   ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Corder=PCRL@@Cuse_sop=yes@@Cuse_eph=yes@@-rate@@0.2,0.4,0.8,1.6"
+  tc_add(layers_keep_sop_eph   INPUT ${_E}/p1_pcrl_sop_eph_layers4.j2c
          TRANS_ARGS "-layers@@keep")
   # The COD of the output keeps the 6 layers of p0_02, with the HT code-block style.
   add_test(NAME tc_layers_keep_cod COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
@@ -197,7 +198,7 @@ if(TARGET open_htj2k_transcode)
   # set no order, so they are kept; and from an input with a profile that may (2k digital cinema, Rsiz
   # 3: rsiz_cinema2k is p0_09 with Rsiz set to 3), with -drop_profile.
   foreach(_o RLCP RPCL PCRL CPRL)
-    tc_add(order_${_o} ENC_IN ${_K} ENC_ARGS "Cmodes=0@@Cprecincts={64,64},{32,32}@@-rate@@0.1,0.3,0.6,1.2"
+    tc_add(order_${_o} INPUT ${_E}/p1_prec_layers4.j2c
            TRANS_ARGS "-layers@@keep@@-order@@${_o}")
   endforeach()
   set(_tc_data ${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
@@ -261,12 +262,11 @@ if(TARGET open_htj2k_transcode)
   # codestream); the decode is that of the input.  order_boxes.jp2 is p0_09 in a JP2 file with a colour,
   # a resolution and an XML box before the codestream and a UUID box after it: in RPCL its JPH output
   # keeps each of those boxes as it was, around a codestream in RPCL, under a 'jph ' file type box.
-  set(_tc_layers "Cmodes=0@@Cprecincts={64,64},{32,32}@@-rate@@0.1,0.3,0.6,1.2")
-  tc_add(order_file_jp2_to_jph ENC_IN ${_K} ENC_ARGS "${_tc_layers}" ENC_EXT jp2 OUT_EXT jph
+  tc_add(order_file_jp2_to_jph INPUT ${_E}/p1_prec_layers4.jp2 OUT_EXT jph
          TRANS_ARGS "-layers@@keep@@-order@@RPCL")
-  tc_add(order_file_jp2_to_codestream ENC_IN ${_K} ENC_ARGS "${_tc_layers}" ENC_EXT jp2
+  tc_add(order_file_jp2_to_codestream INPUT ${_E}/p1_prec_layers4.jp2
          TRANS_ARGS "-layers@@keep@@-order@@PCRL")
-  tc_add(order_file_raw_to_jph ENC_IN ${_K} ENC_ARGS "${_tc_layers}" OUT_EXT jph TRANS_ARGS "-order@@CPRL")
+  tc_add(order_file_raw_to_jph INPUT ${_E}/p1_prec_layers4.j2c OUT_EXT jph TRANS_ARGS "-order@@CPRL")
   tc_add(order_file_jph_to_part1 ENC_IN ${_K} ENC_ARGS "Qfactor=80@@Cprecincts={64,64},{32,32}" ENC_EXT jph
          TRANS_ARGS "-order@@RPCL")
   tc_add(order_file_boxes INPUT ${_tc_data}/order_boxes.jp2 OUT_EXT jph TRANS_ARGS "-order@@RPCL")
@@ -278,13 +278,13 @@ if(TARGET open_htj2k_transcode)
   set_tests_properties(tc_order_file_boxes_header PROPERTIES LABELS transcoder)
   # -order with -partial drop and keep, whose output does not decode as the input: the output with
   # -order must decode as the output without it, and taken back to Part 1 in that output's order (LRCP,
-  # the encoder's) be the same bytes (tests/transcoder_order_same.cmake).  The input is a lossy stream of
-  # the encoder with four layers, in which about half the code-blocks are cut part-way through a
-  # bit-plane; the default, refine, is covered by the tests above.
+  # the input's) be the same bytes (tests/transcoder_order_same.cmake).  The input is a lossy stream with
+  # four layers, in which about half the code-blocks are cut part-way through a bit-plane; the default,
+  # refine, is covered by the tests above.
   function(tc_order_same name trans_args order)
     add_test(NAME tc_${name} COMMAND ${CMAKE_COMMAND} -DDEC=$<TARGET_FILE:open_htj2k_dec>
-             -DTRANS=$<TARGET_FILE:open_htj2k_transcode> -DENC=$<TARGET_FILE:open_htj2k_enc> -DENC_IN=${_K}
-             "-DENC_ARGS=${_tc_layers}" "-DTRANS_ARGS=${trans_args}" -DORDER=${order} -DBACK_ORDER=LRCP
+             -DTRANS=$<TARGET_FILE:open_htj2k_transcode> -DINPUT=${_E}/p1_prec_layers4.j2c
+             "-DTRANS_ARGS=${trans_args}" -DORDER=${order} -DBACK_ORDER=LRCP
              -DWORK=${_tc_work}/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_order_same.cmake)
     set_tests_properties(tc_${name} PROPERTIES LABELS transcoder)
   endfunction()
@@ -347,9 +347,9 @@ if(TARGET open_htj2k_transcode)
                   "ff52000c06020001" "ff52000c06000001")
 
   # JP2 input, JPH output.
-  tc_add(file_jp2_to_codestream ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@1" ENC_EXT jp2)
-  tc_add(file_jp2_to_jph        ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@1" ENC_EXT jp2 OUT_EXT jph)
-  tc_add(file_raw_to_jph        ENC_IN ${_K} ENC_ARGS "Cmodes=0@@-rate@@1" OUT_EXT jph)
+  tc_add(file_jp2_to_codestream INPUT ${_E}/p1_1bpp.jp2)
+  tc_add(file_jp2_to_jph        INPUT ${_E}/p1_1bpp.jp2 OUT_EXT jph)
+  tc_add(file_raw_to_jph        INPUT ${_E}/p1_1bpp.j2c OUT_EXT jph)
 
   # Inputs the transcoder must refuse, with an error and not a crash.
   tc_add(reject_part2      INPUT ${CONFORMANCE_DATA_DIR}/ATK_DFS_REV.j2c   MODE reject PATTERN "DFS/ATK")
@@ -394,9 +394,10 @@ if(TARGET open_htj2k_transcode)
   tc_add(to_part1_ds0_ht_03_b11 INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_03_b11.j2k MODE close PAE 1 MSE 0.01)
   tc_add(to_part1_ds0_ht_15_b11 INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_15_b11.j2k MODE close PAE 1 MSE 0.01)
   tc_add(to_part1_ds0_ht_06_b18 INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_06_b18.j2k MODE close PAE 635 MSE 11287)
-  # HTJ2K made by the encoder: a JPH file, refinement passes (rate control), and one layer merged.
+  # HTJ2K made by the encoder: a JPH file, refinement passes (an HT stream cut after the SigProp or
+  # MagRef passes, in tests/data/encoded), and one layer merged.
   tc_add(to_part1_file_jph  ENC_IN ${_K} ENC_ARGS "Qfactor=80" ENC_EXT jph)
-  tc_add(to_part1_ht_rate   ENC_IN ${_K} ENC_ARGS "-rate@@1")
+  tc_add(to_part1_ht_1bpp   INPUT ${_E}/ht_1bpp.j2c)
   tc_add(to_part1_merge     INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_08_b16.j2k TRANS_ARGS "-layers@@merge")
   tc_add(to_part1_modes     INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_02_b12.j2k TRANS_ARGS "-Cmodes@@BYPASS|RESTART|ERTERM")
   # The header of the output: Rsiz from the CPF marker segment of the input (ds0_ht_01: Pcpf 2, so
@@ -425,8 +426,8 @@ if(TARGET open_htj2k_transcode)
          TRANS_ARGS "-Cmodes@@BYPASS" PATTERN "for an HTJ2K input")
 
   # Part 1 -> HTJ2K (-layers keep) -> Part 1: every code-block must come back with its layers.  For
-  # codestreams of the encoder the result is the input, byte for byte (with the input's code-block
-  # style); for the conformance ones, made by other encoders, the decode is that of the input.
+  # the codestreams in tests/data/encoded the result is the input, byte for byte (with the input's
+  # code-block style); for the conformance ones, made by other encoders, the decode is that of the input.
   function(tc_back name)
     cmake_parse_arguments(A "BYTES" "INPUT;ENC_ARGS;BACK_ARGS" "" ${ARGN})
     set(_args -DDEC=$<TARGET_FILE:open_htj2k_dec> -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
@@ -447,13 +448,13 @@ if(TARGET open_htj2k_transcode)
     set_tests_properties(tc_back_${name} PROPERTIES LABELS transcoder)
   endfunction()
   set(_AM "BYPASS|RESET|RESTART|CAUSAL|ERTERM|SEGMARK")
-  tc_back(gen_layers12   BYTES ENC_ARGS "Cmodes=0@@-rate@@${_L12}")
-  tc_back(gen_all_modes  BYTES ENC_ARGS "Cmodes=${_AM}@@-rate@@${_L12}" BACK_ARGS "-Cmodes@@${_AM}")
-  tc_back(gen_bypass_erterm BYTES ENC_ARGS "Cmodes=BYPASS|ERTERM@@-rate@@0.3,1,2.5,5" BACK_ARGS "-Cmodes@@BYPASS|ERTERM")
-  tc_back(gen_restart    BYTES ENC_ARGS "Cmodes=RESTART@@-rate@@0.1,0.25,0.5,1,2" BACK_ARGS "-Cmodes@@RESTART")
-  tc_back(gen_causal_pcrl BYTES ENC_ARGS "Cmodes=CAUSAL@@Corder=PCRL@@Cblk={16,16}@@-rate@@0.1,0.4,1.2,3")
-  tc_back(gen_tiles_rpcl BYTES ENC_ARGS "Cmodes=0@@Stiles={128,160}@@Corder=RPCL@@Cprecincts={64,64}@@-rate@@0.2,0.6,1.5")
-  tc_back(gen_sop_eph    BYTES ENC_ARGS "Cmodes=0@@Corder=PCRL@@Cuse_sop=yes@@Cuse_eph=yes@@-rate@@0.2,0.4,0.8,1.6")
+  tc_back(gen_layers12   BYTES INPUT ${_E}/p1_layers12.j2c)
+  tc_back(gen_all_modes  BYTES INPUT ${_E}/p1_all_modes_layers12.j2c BACK_ARGS "-Cmodes@@${_AM}")
+  tc_back(gen_bypass_erterm BYTES INPUT ${_E}/p1_bypass_erterm_layers4.j2c BACK_ARGS "-Cmodes@@BYPASS|ERTERM")
+  tc_back(gen_restart    BYTES INPUT ${_E}/p1_restart_layers5.j2c BACK_ARGS "-Cmodes@@RESTART")
+  tc_back(gen_causal_pcrl BYTES INPUT ${_E}/p1_causal_pcrl_cblk16_layers4.j2c)
+  tc_back(gen_tiles_rpcl BYTES INPUT ${_E}/p1_tiles_rpcl_layers3.j2c)
+  tc_back(gen_sop_eph    BYTES INPUT ${_E}/p1_pcrl_sop_eph_layers4.j2c)
   foreach(_c p0_02 p0_03 p0_08 p1_01 p1_03 p1_05)
     tc_back(conf_${_c} INPUT ${CONFORMANCE_DATA_DIR}/${_c}.j2k)
   endforeach()

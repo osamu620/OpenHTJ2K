@@ -6,7 +6,7 @@
   requirements, the CMake options and the prerequisites of the streaming
   tools.
 - [**cli_encoder.md**](cli_encoder.md): `open_htj2k_enc`, with its inputs,
-  options, rate control and examples.
+  options and examples.
 - [**cli_decoder.md**](cli_decoder.md): `open_htj2k_dec`, with its outputs,
   options and examples.
 - [**cli_transcoder.md**](cli_transcoder.md): `open_htj2k_transcode`

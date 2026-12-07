@@ -12,14 +12,9 @@
 // decodes the result: reversible cases must reproduce the input exactly,
 // irreversible ones within a small tolerance.  Some cases also place the image
 // at an offset on the reference grid and split it into tiles, which moves the
-// subbands off the code-block grid.  The irreversible cases run again with a
-// target codestream size (rate control), with the HT block coder and with the
-// Part 1 one: each entry point's codestream must fit the target and decode.
-// (They need not agree: the rate control estimates its threshold from the
-// code-blocks in the order they are coded, which differs between the entry
-// points.)  The offset and tile cases also run the Part 1 one in three quality
-// layers (a quarter, a half and all of the target), and the three-component ones
-// in three layers without a target, with both block coders.  Last, the file
+// subbands off the code-block grid.  The three-component offset and tile cases
+// also run in three quality layers, with the HT block coder and with the Part 1
+// one.  Last, the file
 // formats of set_file_format(): JP2 files of 1 to 4 components from both entry
 // points must hold the raw Part 1 codestream after the expected boxes and decode
 // to the input; JP2 must refuse HT code-blocks and Part 2 capabilities; JPH set
@@ -30,7 +25,7 @@
 // subsampled components with odd sizes, origins and tiles; 1-bit samples at 6 levels; more
 // guard bits than a low bit depth needs; 300 quality layers; tile size 0 with an image
 // origin; 23-bit reversible samples; Qfactor 0; 30 magnitude bit-planes; derived
-// quantization at 20 and 29 levels; rate control at 24 levels within 64 MiB; Rsiz with PRCL;
+// quantization at 20 and 29 levels; Rsiz with PRCL;
 // RPCL and PCRL refused for subsampling factors that are not powers of two (CPRL takes any);
 // and out-of-range parameters, which both entry points must refuse with an exception.
 //
@@ -117,10 +112,9 @@ struct Layout {
   uint32_t ox, oy, tw, th;
 };
 
-// part1: the Part 1 block coder instead of HT; layers: quality layers of a target size,
-// at target / 2^(layers - 1 - l) bytes for layer l.
+// part1: the Part 1 block coder instead of HT; layers: quality layers.
 std::vector<uint8_t> encode(const Case &k, const std::vector<std::vector<int32_t>> &src, bool streaming,
-                            const Layout &lay, uint64_t target, bool part1, uint16_t layers) {
+                            const Layout &lay, bool part1, uint16_t layers) {
   open_htj2k::siz_params siz;
   siz.Rsiz   = 0;
   siz.Xsiz   = k.width + lay.ox;
@@ -152,7 +146,7 @@ std::vector<uint8_t> encode(const Case &k, const std::vector<std::vector<int32_t
   open_htj2k::qcd_params qcd;
   qcd.is_derived          = false;
   qcd.number_of_guardbits = 1;
-  qcd.base_step           = 1.0 / static_cast<double>(1 << (k.depth + (target ? 3 : 0)));
+  qcd.base_step           = 1.0 / static_cast<double>(1 << k.depth);
 
   // Private copy: the comparison must not depend on whether the encoder
   // leaves its input untouched.
@@ -164,9 +158,6 @@ std::vector<uint8_t> encode(const Case &k, const std::vector<std::vector<int32_t
   std::vector<uint8_t> out;
   open_htj2k::openhtj2k_encoder enc("", input, siz, cod, qcd, NO_QFACTOR, false, 0, 1);
   enc.set_output_buffer(out);
-  std::vector<uint64_t> targets;
-  for (uint16_t l = 0; target && l < layers; ++l) targets.push_back(target >> (layers - 1 - l));
-  enc.set_target_sizes(targets);
   if (streaming) {
     enc.invoke_line_based_stream([&planes, &k](uint32_t y, int32_t **rows, uint16_t nc) {
       for (uint16_t c = 0; c < nc; ++c)
@@ -397,8 +388,7 @@ struct Spec {
   bool derived = false, maxprec = true;
   std::vector<uint8_t> ppx, ppy;
   double step     = 1.0 / 256;
-  uint8_t qfactor = NO_QFACTOR;
-  std::vector<uint64_t> targets;
+  uint8_t qfactor   = NO_QFACTOR;
   bool checkerboard = false;  // samples at the extremes of the range, instead of a ramp
   uint16_t nc() const { return static_cast<uint16_t>(ssiz.size()); }
   // Component size: ceil((origin + size) / factor) - ceil(origin / factor).
@@ -470,7 +460,6 @@ std::vector<uint8_t> spec_encode(const Spec &k, const std::vector<std::vector<in
   std::vector<uint8_t> out;
   open_htj2k::openhtj2k_encoder enc("", input, siz, cod, qcd, k.qfactor, false, 0, 1);
   enc.set_output_buffer(out);
-  enc.set_target_sizes(k.targets);
   if (streaming) {
     // Component c takes its row y / (YRsiz[c] / YRsiz[0]), as the command line's readers give it.
     enc.invoke_line_based_stream([&](uint32_t y, int32_t **rows, uint16_t nc) {
@@ -535,27 +524,21 @@ int main(int argc, char *argv[]) {
   const Depth depths[] = {{8, false}, {12, true}, {14, true}, {16, false}};
 
   int total = 0, failed = 0;
-  // target: codestream bytes for rate control, 0 for none; part1: the Part 1 block coder;
-  // layers: quality layers (with a target).
-  auto run = [&](const Case &k, const Layout &lay, uint64_t target, bool part1, uint16_t layers = 1) {
+  // part1: the Part 1 block coder; layers: quality layers.
+  auto run = [&](const Case &k, const Layout &lay, bool part1, uint16_t layers = 1) {
     ++total;
     std::string err;
     try {
       const auto planes   = make_planes(k);
-      const auto buffered = encode(k, planes, false, lay, target, part1, layers);
-      const auto stream   = encode(k, planes, true, lay, target, part1, layers);
+      const auto buffered = encode(k, planes, false, lay, part1, layers);
+      const auto stream   = encode(k, planes, true, lay, part1, layers);
       const long e        = max_error(k, buffered, planes);
       // 9/7 (with or without the ICT) at a step of 1/2^depth stays within a
-      // few code values; the byte comparison above is the main check.  A target
-      // size makes the error depend on it: only the decode is checked.
-      const long tol = target ? 0x7FFFFFFF : k.transformation ? 0 : 8;
-      const long es  = target ? max_error(k, stream, planes) : 0;
-      if (!target && buffered != stream) {
+      // few code values; the byte comparison above is the main check.
+      const long tol = k.transformation ? 0 : 8;
+      if (buffered != stream) {
         err = "buffered and streaming codestreams differ";
-      } else if (target && std::max(buffered.size(), stream.size()) > target) {
-        err = "codestream of " + std::to_string(std::max(buffered.size(), stream.size()))
-              + " bytes exceeds the target " + std::to_string(target);
-      } else if (e < 0 || es < 0) {
+      } else if (e < 0) {
         err = "decoded shape does not match the input";
       } else if (e > tol) {
         err = "decoded samples off by " + std::to_string(e) + " (tolerance " + std::to_string(tol) + ")";
@@ -565,11 +548,11 @@ int main(int argc, char *argv[]) {
     }
     if (!err.empty()) {
       ++failed;
-      printf("FAIL %s offset %u,%u tiles %ux%u%s%s, %u layer(s): %s\n", k.name().c_str(), lay.ox, lay.oy,
-             lay.tw, lay.th, part1 ? " Part 1" : "", target ? " (target size)" : "", layers, err.c_str());
+      printf("FAIL %s offset %u,%u tiles %ux%u%s, %u layer(s): %s\n", k.name().c_str(), lay.ox, lay.oy,
+             lay.tw, lay.th, part1 ? " Part 1" : "", layers, err.c_str());
     } else if (verbose) {
-      printf("ok   %s offset %u,%u tiles %ux%u%s%s, %u layer(s)\n", k.name().c_str(), lay.ox, lay.oy,
-             lay.tw, lay.th, part1 ? " Part 1" : "", target ? " (target size)" : "", layers);
+      printf("ok   %s offset %u,%u tiles %ux%u%s, %u layer(s)\n", k.name().c_str(), lay.ox, lay.oy, lay.tw,
+             lay.th, part1 ? " Part 1" : "", layers);
     }
   };
 
@@ -580,11 +563,9 @@ int main(int argc, char *argv[]) {
   // be read.
   // The 5-level encodes first take the memory any encode does (per-thread scratch).
   {
-    for (uint8_t xf = 0; xf < 2; ++xf)
-      run(Case{61, 47, 1, 0, xf, 5, 8, false}, Layout{0, 0, 0, 0}, 0, false);
+    for (uint8_t xf = 0; xf < 2; ++xf) run(Case{61, 47, 1, 0, xf, 5, 8, false}, Layout{0, 0, 0, 0}, false);
     const double before = peak_rss_mib();
-    for (uint8_t xf = 0; xf < 2; ++xf)
-      run(Case{61, 47, 1, 0, xf, 20, 8, false}, Layout{0, 0, 0, 0}, 0, false);
+    for (uint8_t xf = 0; xf < 2; ++xf) run(Case{61, 47, 1, 0, xf, 20, 8, false}, Layout{0, 0, 0, 0}, false);
     const double grown = peak_rss_mib() - before;
     if (verbose && before >= 0) printf("     20 DWT levels: peak memory grew by %.1f MiB\n", grown);
     if (before >= 0 && grown > 64.0) {
@@ -601,7 +582,7 @@ int main(int argc, char *argv[]) {
       for (uint8_t lv : deep_levels)
         for (auto &cp : {Comp{1, 0}, Comp{3, 1}})
           for (uint8_t xf = 0; xf < 2; ++xf)
-            run(Case{61, 47, cp.nc, cp.mct, xf, lv, 8, false}, Layout{0, 0, 0, 0}, 0, false);
+            run(Case{61, 47, cp.nc, cp.mct, xf, lv, 8, false}, Layout{0, 0, 0, 0}, false);
     }
   }
 
@@ -611,13 +592,7 @@ int main(int argc, char *argv[]) {
         for (uint8_t lv : lvls)
           for (auto &dp : depths) {
             const Case k{sz[0], sz[1], cp.nc, cp.mct, xf, lv, dp.bits, dp.is_signed};
-            run(k, Layout{0, 0, 0, 0}, 0, false);
-            // One bit per sample, above what the headers take.
-            const uint64_t target = std::max<uint64_t>(600, uint64_t{sz[0]} * sz[1] * cp.nc / 8);
-            if (xf == 0) {
-              run(k, Layout{0, 0, 0, 0}, target, false);
-              run(k, Layout{0, 0, 0, 0}, target, true);
-            }
+            run(k, Layout{0, 0, 0, 0}, false);
           }
 
   // Images smaller than the DWT levels need: the coarsest levels then have
@@ -630,11 +605,7 @@ int main(int argc, char *argv[]) {
       for (uint8_t xf = 0; xf < 2; ++xf)
         for (uint8_t lv : tiny_lvls) {
           const Case k{sz[0], sz[1], cp.nc, cp.mct, xf, lv, 8, false};
-          run(k, Layout{0, 0, 0, 0}, 0, false);
-          if (xf == 0) {
-            run(k, Layout{0, 0, 0, 0}, 2000, false);
-            run(k, Layout{0, 0, 0, 0}, 2000, true);
-          }
+          run(k, Layout{0, 0, 0, 0}, false);
         }
 
   // Offsets and tiles that start subbands on odd rows or between code-block rows.
@@ -645,16 +616,11 @@ int main(int argc, char *argv[]) {
     for (auto &cp : lay_comps)
       for (uint8_t xf = 0; xf < 2; ++xf) {
         const Case k{517, 383, cp.nc, cp.mct, xf, 5, 8, false};
-        run(k, lay, 0, false);
-        if (xf == 0) {
-          run(k, lay, uint64_t{k.width} * k.height * k.nc / 8, false);
-          run(k, lay, uint64_t{k.width} * k.height * k.nc / 8, true);
-          run(k, lay, uint64_t{k.width} * k.height * k.nc / 8, true, 3);
-        }
-        // Three quality layers without a target: all the data goes in the first one.
+        run(k, lay, false);
+        // Three quality layers: all the data goes in the first one.
         if (cp.nc == 3) {
-          run(k, lay, 0, false, 3);
-          run(k, lay, 0, true, 3);
+          run(k, lay, false, 3);
+          run(k, lay, true, 3);
         }
       }
 
@@ -952,14 +918,6 @@ int main(int argc, char *argv[]) {
     k.levels = 29;
     k.guard  = 7;  // epsilon_0 can be at most 31 - 7 = 24, less than 28
     edge("derived quantization, 29 levels, 7 guard bits (refused)", k, 0, true, true);
-    k                   = Spec();
-    k.xf                = 0;
-    k.levels            = 24;
-    k.targets           = {400};  // the rate control's basis functions doubled in length per level
-    const double before = peak_rss_mib();
-    edge("target size, 24 levels", k, 255, false, false);
-    const double grown = peak_rss_mib() - before;
-    check("target size, 24 levels: peak memory grew by at most 64 MiB", before < 0 || grown <= 64.0);
     // PRCL comes with a CAP marker for its ISO/IEC 15444-2 capability: Rsiz bits 15 and 14.
     k                 = Spec();
     k.order           = 5;

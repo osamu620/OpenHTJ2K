@@ -108,8 +108,6 @@ std::vector<uint8_t> encode_rgb8(std::vector<std::vector<int32_t>> &rgb, uint32_
   scientific and other non-visual data. `set_qfactor_scale(1)` scales the
   Qfactor with the sample precision, for data of more than 8 bits. See
   [qfactor.md](qfactor.md).
-- **Target size** (experimental): `set_target_size(bytes)`; see
-  [rate control](cli_encoder.md#rate-control).
 - **Part 2 wavelets and decompositions:** `cod.transformation = 2` selects the
   irreversible 5/3 of ISO/IEC 15444-2 (an ATK marker), and
   `set_decomposition({1, 1, 2, 2, 2})` (experimental) an arbitrary decomposition

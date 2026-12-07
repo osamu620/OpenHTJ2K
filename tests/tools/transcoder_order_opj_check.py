@@ -3,8 +3,9 @@
 
 usage: transcoder_order_opj_check.py <build/bin of OpenHTJ2K> <opj_decompress> <workdir> [inputs...]
 
-Without inputs: the conformance streams, and streams made by open_htj2k_enc from kodim23 (Part 1 with
-3 to 12 layers, precincts, tiles, SOP/EPH, every code-block switch; HTJ2K lossless and at a rate).
+Without inputs: the conformance streams; the encoder's streams of kodim23 in tests/data/encoded (Part 1
+with 3 to 12 layers, precincts, tiles, SOP/EPH, every code-block switch; HTJ2K cut after its refinement
+passes); and streams made by open_htj2k_enc from kodim23 (Part 1 and HTJ2K lossless with precincts).
 Run from the repository root.
 
 A  Every input, both -layers modes, the five orders (with -drop_profile): the OpenJPEG decode of the
@@ -30,17 +31,13 @@ from concurrent.futures import ThreadPoolExecutor
 BIN, OPJ, WORK = sys.argv[1:4]
 TRANS, ENC = os.path.join(BIN, "open_htj2k_transcode"), os.path.join(BIN, "open_htj2k_enc")
 ORDERS = ["LRCP", "RLCP", "RPCL", "PCRL", "CPRL"]
-L12 = "0.05,0.1,0.15,0.2,0.3,0.4,0.5,0.7,1,1.5,2,3"
+ENCODED = [
+    "p1_layers3", "p1_layers12", "p1_prec_layers4", "p1_all_modes_layers12", "p1_tiles64_layers4",
+    "p1_rpcl_prec_layers4", "p1_pcrl_sop_eph_layers4", "p1_causal_pcrl_cblk16_layers4", "ht_1bpp",
+]
 GENERATED = {
-    "p1_layers3": "Cmodes=0 -rate 0.25,0.5,1",
-    "p1_layers12_prec": "Cmodes=0 Cprecincts={64,64},{32,32} -rate " + L12,
-    "p1_allmodes_layers": "Cmodes=BYPASS|RESET|RESTART|CAUSAL|ERTERM|SEGMARK -rate " + L12,
-    "p1_tiles_layers": "Cmodes=0 Stiles={64,64} -rate 0.25,0.5,1,2",
-    "p1_rpcl_sop_eph": "Cmodes=0 Corder=RPCL Cuse_sop=yes Cuse_eph=yes Cprecincts={64,64},{32,32} -rate 0.1,0.3,0.6,1.2",
-    "p1_pcrl_cblk16": "Cmodes=0 Corder=PCRL Cblk={16,16} -rate 0.1,0.4,1.2,3",
     "p1_lossless_prec": "Cmodes=0 Creversible=yes Cprecincts={128,128},{64,64}",
     "ht_lossless_prec": "Creversible=yes Cprecincts={128,128},{64,64}",
-    "ht_rate": "-rate 1",
 }
 
 
@@ -156,6 +153,7 @@ def main():
     inputs = sys.argv[4:]
     if not inputs:
         inputs = sorted(glob.glob("conformance_data/*.j2[kc]"))
+        inputs += [os.path.join("tests/data/encoded", name + ".j2c") for name in ENCODED]
         for name, args in GENERATED.items():
             out = os.path.join(WORK, f"gen_{name}.j2c")
             if run([ENC, "-i", "conformance_data/references/kodim23.ppm", "-o", out, *args.split()]).returncode == 0:

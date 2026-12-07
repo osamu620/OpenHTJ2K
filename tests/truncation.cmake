@@ -15,8 +15,10 @@
 #   ht_refine_tall_cblk     HT SigProp and MagRef passes
 #   ds1_ht_01_b11           HT in 5 quality layers (placeholder passes), SOP and EPH
 #   p0_09, p1_07            Part 1
-# and, encoded here, Part 1 with the BYPASS and RESTART mode switches in 3 quality layers
-# (several codeword segments per code-block), and HT in 4 tiles.
+#   encoded/p1_16bit_bypass_restart_layers3
+#                           Part 1 with the BYPASS and RESTART mode switches in 3 quality
+#                           layers (several codeword segments per code-block)
+# and, encoded here, HT in 4 tiles.
 set(TRUNC_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
 foreach(_name marker_ppm_tile_parts marker_ppt_tile_parts)
@@ -35,11 +37,8 @@ foreach(_name p0_09 p1_07)
   add_test(NAME truncation_${_name} COMMAND truncation_check ${CONFORMANCE_DATA_DIR}/${_name}.j2k)
 endforeach()
 
-add_test(NAME enc_truncation_p1_layers
-         COMMAND open_htj2k_enc -i ${TRUNC_DATA_DIR}/rgb16_full_range.ppm -o truncation_p1_layers.j2c
-                 "Cmodes=BYPASS|RESTART" -rate 1,2,4)
-add_test(NAME truncation_p1_layers COMMAND truncation_check truncation_p1_layers.j2c -step 3)
-set_tests_properties(truncation_p1_layers PROPERTIES DEPENDS enc_truncation_p1_layers)
+add_test(NAME truncation_p1_layers
+         COMMAND truncation_check ${TRUNC_DATA_DIR}/encoded/p1_16bit_bypass_restart_layers3.j2c -step 3)
 add_test(NAME enc_truncation_ht_tiles
          COMMAND open_htj2k_enc -i ${TRUNC_DATA_DIR}/rgb16_full_range.ppm -o truncation_ht_tiles.j2c
                  "Stiles={32,32}" Qfactor=90)

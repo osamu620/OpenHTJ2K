@@ -26,8 +26,8 @@
 // Then: a decomposition of levels in both directions only, empty or not, writes the same bytes
 // as none; and the encoder refuses vertical levels, levels in both directions after horizontal
 // ones, more entries than levels, a decomposition without levels, unknown values, Qfactor,
-// derived quantization, a target size and the JP2 file format with these options, and a
-// transformation of 3.  Both entry points must throw.
+// derived quantization and the JP2 file format with these options, and a transformation of 3.
+// Both entry points must throw.
 //
 // Usage: encode_part2_check [-v]
 // Exits 0 when every case passes.
@@ -65,7 +65,6 @@ struct Options {
   bool part1;  // the Part 1 block coder instead of HT
   uint8_t qfactor   = NO_QFACTOR;
   bool derived      = false;
-  uint64_t target   = 0;
   int format        = -1;  // set_file_format() argument, -1 for none
   uint8_t blkwidth  = 4;   // log2 - 2
   uint8_t blkheight = 4;
@@ -150,7 +149,6 @@ std::vector<uint8_t> encode(const Image &im, const Options &o, const std::vector
   open_htj2k::openhtj2k_encoder enc("", input, siz, cod, qcd, o.qfactor, false, 0, 1);
   enc.set_output_buffer(out);
   if (o.call_set) enc.set_decomposition(o.dirs);
-  if (o.target) enc.set_target_size(o.target);
   if (o.format >= 0) enc.set_file_format(static_cast<open_htj2k::file_format>(o.format));
   if (streaming) {
     enc.invoke_line_based_stream([&planes, &im](uint32_t y, int32_t **rows, uint16_t nc) {
@@ -548,8 +546,6 @@ int main(int argc, char *argv[]) {
     add("DFS with Qfactor", "not Qfactor", {1, 2}, 2, 0)->qfactor                   = 90;
     add("the irreversible 5/3 with Qfactor", "not Qfactor", {}, 3, 2)->qfactor      = 90;
     add("DFS with derived quantization", "Qderived=no", {1, 2}, 2, 0)->derived      = true;
-    add("DFS with a target size", "target size", {1, 2}, 2, 0)->target              = 2000;
-    add("the irreversible 5/3 with a target size", "target size", {}, 3, 2)->target = 2000;
     {
       Options *o = add("DFS in a JP2 file", "JP2", {1, 2}, 2, 1);
       o->part1   = true;

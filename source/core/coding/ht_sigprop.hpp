@@ -33,8 +33,7 @@
 namespace open_htj2k {
 
 // Which samples the HT SigProp pass (ISO/IEC 15444-15, 7.4) codes and which it makes
-// significant, a stripe at a time.  Shared by the SigProp encoder and the rate control,
-// which counts them at every bit-plane without coding.
+// significant, a stripe at a time, for the SigProp encoder (ht_refinement_encoding.cpp).
 namespace ht_sigprop {
 
 // Stripe words: bit 4c + r of word k is the sample in row r and column 16k + c of a

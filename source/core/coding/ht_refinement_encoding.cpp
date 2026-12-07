@@ -332,8 +332,7 @@ inline uint64_t pack_nibbles(const uint8_t *b) {
 // Codes the SigProp and MagRef passes of plane q = p - 1 after a cleanup pass at
 // plane p into out (at least HT_MAX_LREF bytes) and returns Lref.  The samples are
 // left with their magnitudes shifted down by p, ready for the cleanup pass.  info, when
-// given, receives the segment cut after SigProp and, if info->newly is set, the samples
-// SigProp makes significant (stripe s, word k at newly[s * ((W + 15) / 16) + k]).
+// given, receives the segment cut after SigProp.
 uint32_t encode_refinement_passes(j2k_codeblock *block, uint32_t p, uint8_t *out,
                                   ht_refinement_info *info) {
   const uint32_t W         = block->size.x;
@@ -395,8 +394,6 @@ uint32_t encode_refinement_passes(j2k_codeblock *block, uint32_t p, uint8_t *out
     ht_sigprop::solve_stripe<>(cur.sig, cur.bit, next.sig, above, nk, rows, last_cols, causal, newly,
                                coded);
 
-    if (info != nullptr && info->newly != nullptr)
-      std::memcpy(info->newly + s * nk, newly, nk * sizeof(uint64_t));
     for (uint32_t k = 0; k < nk; ++k) {
       const uint64_t n    = newly[k];
       const uint64_t cand = coded[k];

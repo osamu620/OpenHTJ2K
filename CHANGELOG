@@ -9,7 +9,7 @@
   levels transformed horizontally only, as for 4:2:2 video with wide code-blocks
   such as 512x8. Each sub-band's step size follows the energy of its synthesis
   basis. Both work with the HT and Part 1 block coders, through both entry
-  points, and are refused with `Qfactor`, `-rate` and JP2 output; vertical-only
+  points, and are refused with `Qfactor` and JP2 output; vertical-only
   levels, and levels in both directions after horizontal ones, are not supported
   yet. Without these options the encoder writes the same bytes as before.
 - Transcoder: `-order LRCP|RLCP|RPCL|PCRL|CPRL` sets the progression order of
@@ -27,6 +27,13 @@
   than the decoder's budget allows is refused before any is written. The two
   option structs have new fields, so code built against an earlier header must
   be rebuilt.
+
+## Removed
+- Encoder: the experimental `-rate` option and its library functions,
+  `openhtj2k_encoder::set_target_size()` and `set_target_sizes()`, which cut the
+  code-blocks to a target size, in quality layers with the Part 1 block coder.
+  Programs that call them have to drop the calls. Encodes without them give the
+  same bytes as before.
 
 ## Fixed
 - Decoder: a codestream with many progression order changes (POC) in its main

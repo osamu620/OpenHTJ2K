@@ -34,7 +34,6 @@
 #include <j2kmarkers.hpp>
 #include "encoder.hpp"
 #include "coding_units.hpp"
-#include "ht_rate_control.hpp"
 #include "jph.hpp"
 #include "ThreadPool.hpp"
 #if defined(OPENHTJ2K_TIFF_SUPPORT)
@@ -111,10 +110,10 @@ int32_t quantization_MAGB(const j2k_main_header &main_header, uint8_t NL) {
 // HT cleanup pass only.  A cleanup pass at bit-plane p of a sub-band with M_b magnitude
 // bit-planes codes S_blk + 1 = M_b - p of them (7.6), S_blk being the zero bit-planes the encoder
 // signals (num_ZBP; it codes no placeholder passes, B.3): not the plane its HT SigProp and
-// MagRef passes refine, nor those a rate control dropped.  A code-block without coding passes
-// contributes nothing.  For an irreversible transform the bound of a sub-band at decomposition
-// level n_b is 2^(B + ceil(n_b) - 1), so B takes ceil(n_b) - 1 fewer planes there; n_b grows by
-// 1/2 at a level of an arbitrary decomposition that transforms in one direction only.
+// MagRef passes refine.  A code-block without coding passes contributes nothing.  For an
+// irreversible transform the bound of a sub-band at decomposition level n_b is
+// 2^(B + ceil(n_b) - 1), so B takes ceil(n_b) - 1 fewer planes there; n_b grows by 1/2 at a level
+// of an arbitrary decomposition that transforms in one direction only.
 int32_t coded_MAGB(j2k_tile *tiles, uint32_t num_tiles) {
   int32_t B = 0;
   for (uint32_t t = 0; t < num_tiles; ++t) {
@@ -814,10 +813,6 @@ class openhtj2k_encoder_impl {
   // EXPERIMENTAL: HT cleanup pass this many bit-planes above the LSB, followed by
   // HT SigProp and MagRef passes (0 = cleanup pass only).  See set_ht_refinement().
   uint8_t ht_refine = 0;
-  // EXPERIMENTAL: codestream size the code-blocks are truncated to (0 = off), and the
-  // size of each quality layer with the layers below it (the last is target_size).
-  uint64_t target_size = 0;
-  std::vector<uint64_t> layer_targets;
   // EXPERIMENTAL: the direction of each decomposition level as set (see set_decomposition()).
   std::vector<uint8_t> decomposition;
 
@@ -826,7 +821,6 @@ class openhtj2k_encoder_impl {
   uint8_t brand() const { return (format == file_format::jp2) ? 0 : 1; }
   void check_file_format() const;
   void check_ht_refinement() const;
-  void check_rate_control() const;
   // The DFS levels of the encode: one direction for each decomposition level, finest first,
   // or none for the dyadic decomposition.
   std::vector<dwt_type> dfs_levels() const;
@@ -836,15 +830,6 @@ class openhtj2k_encoder_impl {
   uint16_t part2_rsiz() const;
   // The DFS and ATK markers, and a COC marker for each component that refers to the DFS one.
   void add_part2_markers(j2k_main_header &main_header, const COD_marker &main_COD) const;
-  // Codestream bytes outside the tile-parts (SOC, main header with the TLM marker that
-  // multi-tile codestreams get, EOC); main_header is complete except for the TLM marker.
-  static uint64_t fixed_bytes(j2k_main_header &main_header, uint32_t num_tiles);
-  // The threshold estimate the code-blocks are coded for, with every tile's code-blocks.
-  std::unique_ptr<ht_rc_state> start_rate_control(j2k_tile *tiles, uint32_t num_tiles,
-                                                  j2k_main_header &main_header) const;
-  // Truncates the code-blocks of every tile to the target size and builds their packet
-  // headers.
-  void apply_rate_control(j2k_tile *tiles, uint32_t num_tiles, j2k_main_header &main_header) const;
 
  public:
   openhtj2k_encoder_impl(const char *, const std::vector<int32_t *> &, siz_params &, cod_params &,
@@ -859,14 +844,6 @@ class openhtj2k_encoder_impl {
   void set_qfactor_weights(uint8_t weights);
   void set_qfactor_scale(uint8_t scale);
   void set_ht_refinement(uint8_t planes) { ht_refine = planes; }
-  void set_target_size(uint64_t bytes) {
-    target_size = bytes;
-    layer_targets.assign(bytes ? 1 : 0, bytes);
-  }
-  void set_target_sizes(const std::vector<uint64_t> &bytes) {
-    layer_targets = bytes;
-    target_size   = bytes.empty() ? 0 : bytes.back();
-  }
   void set_decomposition(const std::vector<uint8_t> &directions) { decomposition = directions; }
   ~openhtj2k_encoder_impl();
   size_t invoke_line_based();
@@ -920,31 +897,6 @@ void openhtj2k_encoder_impl::check_ht_refinement() const {
   }
 }
 
-void openhtj2k_encoder_impl::check_rate_control() const {
-  if (target_size == 0) return;
-  const char *why = nullptr;
-  bool rising     = true;
-  for (size_t l = 0; l < layer_targets.size(); ++l)
-    if (layer_targets[l] == 0 || (l > 0 && layer_targets[l] < layer_targets[l - 1])) rising = false;
-  if (cod->transformation != 0)
-    why = "the irreversible 9/7 wavelet (Creversible=no)";
-  else if (!dfs_levels().empty())
-    why = "the dyadic decomposition (no DFS)";
-  else if (layer_targets.size() != cod->number_of_layers)
-    why = "one target per quality layer";
-  else if (!rising)
-    why = "positive targets that do not decrease from layer to layer";
-  else if (layer_targets.size() > 1 && (cod->codeblock_style & HT))
-    why = "the Part 1 block coder (Cmodes without HT) for more than one quality layer";
-  else if (qfactor != NO_QFACTOR)
-    why = "a base step size instead of Qfactor";
-  else if (ht_refine != 0)
-    why = "Cht_refine=0";
-  if (why != nullptr) {
-    open_htj2k::detail::fail("a target size requires %s.", why);
-  }
-}
-
 std::vector<dwt_type> openhtj2k_encoder_impl::dfs_levels() const {
   std::vector<dwt_type> levels;
   bool dyadic = true;
@@ -985,9 +937,6 @@ void openhtj2k_encoder_impl::check_part2() const {
   if (qfactor != NO_QFACTOR) {
     open_htj2k::detail::fail("%s takes a base step size (Qstep), not Qfactor.", what);
   }
-  if (target_size != 0) {
-    open_htj2k::detail::fail("%s does not support a target size (rate control) yet.", what);
-  }
   if (format == file_format::jp2) {
     open_htj2k::detail::fail("%s makes an ISO/IEC 15444-2 codestream, which a JP2 file does not hold.",
                              what);
@@ -1022,55 +971,6 @@ void openhtj2k_encoder_impl::add_part2_markers(j2k_main_header &main_header,
     // The irreversible 5/3 of ISO/IEC 15444-2 Table G.4: alpha_0 = -1/2, alpha_1 = 1/4, K = 1.
     constexpr uint8_t atk_index = 2;  // the transformation value in COD and COC
     main_header.ATK.push_back(MAKE_UNIQUE<ATK_marker>(atk_index, 1.0f, std::vector<float>{-0.5f, 0.25f}));
-  }
-}
-
-uint64_t openhtj2k_encoder_impl::fixed_bytes(j2k_main_header &main_header, uint32_t num_tiles) {
-  // The TLM marker takes 6 bytes per tile, and 6 for each marker segment of at most 10921
-  // tiles (TLM_marker::write()).
-  j2c_dst_memory hdr;
-  hdr.put_word(_SOC);
-  main_header.flush(hdr);
-  uint64_t fixed = hdr.get_length() + 2;
-  if (num_tiles > 1) fixed += 6 * ((num_tiles + 10920) / 10921) + 6 * static_cast<uint64_t>(num_tiles);
-  return fixed;
-}
-
-std::unique_ptr<ht_rc_state> openhtj2k_encoder_impl::start_rate_control(
-    j2k_tile *tiles, uint32_t num_tiles, j2k_main_header &main_header) const {
-  // The code-blocks' share: the target less the fixed bytes, the tile-part markers and
-  // (a guess, for the estimate only) 1.5% for the packet headers.
-  const uint64_t fixed = fixed_bytes(main_header, num_tiles) + 14 * static_cast<uint64_t>(num_tiles);
-  const double room    = (target_size > fixed) ? static_cast<double>(target_size - fixed) : 0.0;
-  // Part 1 code-blocks: a larger budget for the estimate, whose models are HT's.
-  const double scale = (cod->codeblock_style & HT) ? 1.0 : P1_ESTIMATE_BUDGET;
-  auto rc            = MAKE_UNIQUE<ht_rc_state>(static_cast<uint64_t>(room * 0.985 * scale));
-  for (uint32_t i = 0; i < num_tiles; ++i) {
-    rc->add_tile(tiles[i]);
-    tiles[i].enc_rc = rc.get();
-  }
-  return rc;
-}
-
-void openhtj2k_encoder_impl::apply_rate_control(j2k_tile *tiles, uint32_t num_tiles,
-                                                j2k_main_header &main_header) const {
-  const uint64_t fixed = fixed_bytes(main_header, num_tiles);
-  const uint64_t total = (cod->codeblock_style & HT)
-                             ? ht_rate_control(tiles, num_tiles, fixed, target_size)
-                             : p1_rate_control(tiles, num_tiles, fixed, layer_targets);
-  if (total > target_size)
-    open_htj2k::detail::warn("the codestream takes %llu bytes, more than the target %llu.",
-                             static_cast<unsigned long long>(total),
-                             static_cast<unsigned long long>(target_size));
-  // The lower quality layers (the packet headers are built).
-  for (size_t l = 0; l + 1 < layer_targets.size(); ++l) {
-    uint64_t bytes = fixed;
-    for (uint32_t t = 0; t < num_tiles; ++t) bytes += tiles[t].get_layers_size(static_cast<uint16_t>(l));
-    if (bytes > layer_targets[l])
-      open_htj2k::detail::warn(
-          "quality layer %zu and the layers below it take %llu bytes, more than the target "
-          "%llu.",
-          l, static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(layer_targets[l]));
   }
 }
 
@@ -1251,15 +1151,11 @@ size_t openhtj2k_encoder_impl::invoke_internal() {
 
   check_file_format();
   check_ht_refinement();
-  check_rate_control();
   auto tileSet = MAKE_UNIQUE<j2k_tile[]>(static_cast<size_t>(numTiles.x) * numTiles.y);
   for (uint16_t i = 0; i < static_cast<uint16_t>(numTiles.x * numTiles.y); ++i) {
-    tileSet[i].enc_ht_refine    = ht_refine;
-    tileSet[i].enc_rate_control = (target_size != 0);
+    tileSet[i].enc_ht_refine = ht_refine;
     tileSet[i].enc_init(i, main_header, *buf, true);
   }
-  std::unique_ptr<ht_rc_state> rc;
-  if (target_size != 0) rc = start_rate_control(tileSet.get(), numTiles.x * numTiles.y, main_header);
   for (uint32_t i = 0; i < numTiles.x * numTiles.y; ++i) {
     tileSet[i].perform_dc_offset(main_header);
     tileSet[i].rgb_to_ycbcr();
@@ -1267,7 +1163,6 @@ size_t openhtj2k_encoder_impl::invoke_internal() {
   }
 
   const uint32_t num_tiles = numTiles.x * numTiles.y;
-  if (target_size != 0) apply_rate_control(tileSet.get(), num_tiles, main_header);
   if (is_ht)
     main_header.CAP->set_Ccap(
         static_cast<uint16_t>(Ccap15 | magb_field(coded_MAGB(tileSet.get(), num_tiles))), 15);
@@ -1471,15 +1366,11 @@ size_t openhtj2k_encoder_impl::invoke_line_based_stream(
   const uint32_t num_tiles_lbs = numTiles.x * numTiles.y;
   check_file_format();
   check_ht_refinement();
-  check_rate_control();
   auto tileSet = MAKE_UNIQUE<j2k_tile[]>(static_cast<size_t>(num_tiles_lbs));
   for (uint16_t i = 0; i < static_cast<uint16_t>(num_tiles_lbs); ++i) {
-    tileSet[i].enc_ht_refine    = ht_refine;
-    tileSet[i].enc_rate_control = (target_size != 0);
+    tileSet[i].enc_ht_refine = ht_refine;
     tileSet[i].enc_init(i, main_header, empty_buf, true, true);
   }
-  std::unique_ptr<ht_rc_state> rc;
-  if (target_size != 0) rc = start_rate_control(tileSet.get(), num_tiles_lbs, main_header);
   for (uint32_t i = 0; i < num_tiles_lbs; ++i) {
     std::vector<uint32_t> img_comp_widths(static_cast<size_t>(siz->Csiz));
     for (size_t c = 0; c < siz->Csiz; ++c) {
@@ -1490,7 +1381,6 @@ size_t openhtj2k_encoder_impl::invoke_line_based_stream(
     tileSet[i].perform_dc_offset(main_header);
     tileSet[i].encode_line_based_stream(src_fn, img_comp_widths);
   }
-  if (target_size != 0) apply_rate_control(tileSet.get(), num_tiles_lbs, main_header);
   if (is_ht)
     main_header.CAP->set_Ccap(
         static_cast<uint16_t>(Ccap15 | magb_field(coded_MAGB(tileSet.get(), num_tiles_lbs))), 15);
@@ -1595,12 +1485,6 @@ void openhtj2k_encoder::set_output_buffer(std::vector<uint8_t> &output_buf) {
 void openhtj2k_encoder::set_file_format(file_format format) { this->impl->set_file_format(format); }
 
 void openhtj2k_encoder::set_ht_refinement(uint8_t planes) { this->impl->set_ht_refinement(planes); }
-
-void openhtj2k_encoder::set_target_size(uint64_t bytes) { this->impl->set_target_size(bytes); }
-
-void openhtj2k_encoder::set_target_sizes(const std::vector<uint64_t> &bytes) {
-  this->impl->set_target_sizes(bytes);
-}
 
 void openhtj2k_encoder::set_decomposition(const std::vector<uint8_t> &directions) {
   this->impl->set_decomposition(directions);

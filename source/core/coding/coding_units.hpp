@@ -169,84 +169,38 @@ class j2k_region {
   j2k_region(element_siz p0, element_siz p1) : pos0(p0), pos1(p1), stride(round_up(pos1.x - pos0.x, 32U)) {}
 };
 
-class ht_rc_state;
-
 /********************************************************************************
- * Rate control (EXPERIMENTAL): measurements and coded set of an HT code-block
+ * Truncation points of a Part 1 code-block (the transcoder's quality layers)
  *******************************************************************************/
-// One bit-plane j of an HT code-block, over the magnitudes m of its samples (in steps of
-// the code-block's base step): C counts the samples with m >= 2^j and CQ the quads (2 x 2)
-// holding one; E2 sums (2m + 1)^2 over the samples with 0 < m < 2^j (twice their error when
-// left out); R2 sums the square of 2(m mod 2^j) + 1 - 2^j (twice the error after a cleanup
-// pass at plane j) over the samples with m >= 2^j, and R2up the same over m >= 2^(j + 1).
-// For the HT set at cleanup plane j (j >= 1), Nsp counts the samples its SigProp pass codes
-// a bit for and Nnew the samples it makes significant.
-struct ht_rd_plane {
-  uint32_t C, CQ;
-  uint32_t Nsp, Nnew;
-  double E2, R2, R2up;
-};
-
-// An HT set coded at cleanup plane p has three truncation points: the cleanup pass alone,
-// with the SigProp pass of plane p - 1, and with SigProp and MagRef.  The rate control
-// keeps their exact lengths and distortions, and the measurements that model the sets at
-// the planes above (ht_rate_control.cpp).  Distortions are sums of squared errors in steps.
 // A truncation point of a Part 1 (EBCOT) code-block: the end of one coding pass.  Cut
 // there, the code-block keeps the first `keep` bytes of its codeword segments and ends
 // the last one with the tail_len bytes in tail, which terminate it at that pass;
 // ends_segment tells whether the encoder terminated a segment there (keep is then the
-// segment's end).  D is the squared error left after the pass, in the units of
-// ht_rd_plane (doubled errors).  With quality layers, a cut that later layers continue
-// cannot be terminated: `pre` is the length of the shortest prefix of the coded data that
-// decodes every pass up to this one (keep when the pass ends a segment).
-struct p1_rd_pass {
+// segment's end).  A cut that later layers continue cannot be terminated: `pre` is the
+// length of the shortest prefix of the coded data that decodes every pass up to this one
+// (keep when the pass ends a segment).
+struct p1_cut_point {
   uint32_t keep     = 0;
   uint32_t pre      = 0;
-  double D          = 0;
   uint8_t tail_len  = 0;
   bool ends_segment = false;
   uint8_t tail[6]   = {};
 };
 
-struct ht_rd_info {
-  // Set when the code-blocks are registered.
-  double w     = 0;  // weight of a squared error in the image
-  uint16_t cls = 0;  // subband class of the threshold estimate
-  // A Part 1 code-block: its truncation points, one per coding pass (ebcot_encode), and
-  // D2zero holds the squared error left with none.  Its passes are coded down to the
-  // cleanup pass of bit-plane p_coded; p1_zbp is its number of missing bit-planes.
-  std::unique_ptr<p1_rd_pass[]> p1;
-  uint8_t p1_passes = 0;
-  uint8_t p1_zbp    = 0;
-  bool p1_prefix    = false;  // record the prefix lengths (quality layers)
-  // Measurement (ht_rd_stats).
-  uint8_t msb     = 0;  // magnitude bit-planes (0: nothing significant)
-  uint8_t j0      = 0;  // first plane measured; planes[j - j0] for j0 <= j < msb
-  uint32_t nquads = 0;
-  double D2zero   = 0;  // sum of (2m + 1)^2 over the samples with m > 0
-  std::unique_ptr<ht_rd_plane[]> planes;
-  // The model's convex hull for the threshold estimate: (slope bin, rate) of each step.
-  std::unique_ptr<std::pair<uint16_t, double>[]> steps;
-  uint8_t nsteps = 0;
-  // The coded set (ht_rd_code; replaced when the set is transcoded).
-  double lambda   = 0;  // threshold the set is coded for
+// What ebcot_encode() records for a code-block that has one (j2k_codeblock::cuts): its
+// passes are coded down to the cleanup pass of bit-plane p_coded only, and each of them
+// gets a truncation point; with `prefixes` the prefix lengths (p1_cut_point::pre) too.
+struct p1_cut_record {
   uint8_t p_coded = 0;
-  uint8_t sp_tail = 0;      // last byte of the refinement segment cut after SigProp
-  bool refined    = false;  // the coded set has its SigProp and MagRef passes
-  bool skipped    = false;  // not coded at all: left out at any threshold near the estimate
-  uint32_t Lcup = 0, Lsp = 0, Lref = 0;
-  double Dcup = 0, Dsp = 0, Dmr = 0;
-  // Scheduling: counters the coding of the code-block decrements (nullptr: none), and
-  // whether its measuring is done.
-  std::atomic<int> *slot_cnt = nullptr, *done_cnt = nullptr;
-  std::atomic<bool> measured{false};
+  bool prefixes   = false;
+  std::unique_ptr<p1_cut_point[]> points;
+  uint8_t num_points = 0;
 };
 
-// Lengths an HT set's refinement passes report to the rate control.
+// The refinement segment of an HT set cut after its SigProp pass.
 struct ht_refinement_info {
-  uint32_t Lsp    = 0;        // refinement segment cut after SigProp
-  uint8_t sp_tail = 0;        // its last byte, which differs from the full segment's
-  uint64_t *newly = nullptr;  // optional: per stripe word, the samples SigProp made significant
+  uint32_t Lsp    = 0;  // refinement segment cut after SigProp
+  uint8_t sp_tail = 0;  // its last byte, which differs from the full segment's
 };
 
 /********************************************************************************
@@ -326,9 +280,9 @@ class j2k_codeblock : public j2k_region {
   // transcoder uses them to keep the quality layers of a Part 1 codestream.
   uint8_t ht_phld_passes = 0;
   uint32_t pre_or_val    = 0;
-  // Rate control (EXPERIMENTAL): the truncation points of this HT code-block, or nullptr
-  // when the encoder does not truncate to a target size.
-  ht_rd_info *rd = nullptr;
+  // The transcoder's record of the truncation points of this Part 1 code-block
+  // (ebcot_encode()), or nullptr.
+  p1_cut_record *cuts = nullptr;
 
   j2k_codeblock(const uint32_t &idx, uint8_t orientation, uint8_t M_b, uint8_t R_b, uint8_t transformation,
                 float stepsize, uint32_t band_stride, sprec_t *ibuf, uint32_t offset,
@@ -371,7 +325,7 @@ class j2k_codeblock : public j2k_region {
   // codes the shifted indices, so the HT block coder counts them in M_b).
   void add_ROIshift(uint8_t s) { M_b = static_cast<uint8_t>(M_b + s); }
   uint8_t *get_compressed_data();
-  // Rate control: take the compressed data out of the code-block (pooled: owned by a
+  // The transcoder: take the compressed data out of the code-block (pooled: owned by a
   // cblk_data_pool, otherwise malloc'ed and now the caller's), or put data in.
   uint8_t *detach_compressed_data(bool &pooled) {
     uint8_t *p           = compressed_data;
@@ -1031,16 +985,6 @@ class j2k_tile : public j2k_tile_base {
     // every byte counts because InlineTask only holds 32 bytes of captures
     // and we also need to capture the per-strip slot_remaining pointer.
     std::atomic<int> *tile_remaining = nullptr;
-    // Rate control (EXPERIMENTAL): the threshold estimate and the code-blocks measured but
-    // not coded yet, in the order measured (rc_flush()).
-    struct RcPending {
-      j2k_codeblock *block;
-      const void *strip;  // the strip pipeline level that measured it (nullptr: a precinct)
-      int32_t br;         // and the strip
-      uint8_t ROIshift;
-    };
-    ht_rc_state *rc = nullptr;
-    std::vector<RcPending> rc_pending;
     // Grow-only scratch buffer for codeblock sample data during HT block encoding.
     // Allocated once per tile (sized to the largest resolution's codeblock count) and
     // reused across all resolution levels and precincts.
@@ -1243,13 +1187,6 @@ class j2k_tile : public j2k_tile_base {
   std::vector<uint32_t> enc_row_ratio;
   // Whether component c has a sample row at component 0's row a0 (reference-grid count).
   bool enc_takes_row(uint16_t c, uint32_t a0) const { return a0 % enc_row_ratio[c] == 0; }
-  // Rate control (EXPERIMENTAL): when enc_rate_control is set before enc_init(), every HT
-  // code-block keeps its measurements and coded set in enc_rd, the encode codes them for
-  // the threshold estimate in enc_rc (set before the encode), and leaves the packet headers
-  // to the rate control, which truncates the code-blocks first (ht_rate_control.hpp).
-  bool enc_rate_control = false;
-  std::vector<ht_rd_info> enc_rd;
-  ht_rc_state *enc_rc = nullptr;
   // Initialization with tile-index
   // tile_override, if any, holds the COD, COC, QCD and QCC marker segments of this tile's tile-part
   // header (the transcoder keeps them from its input); they apply to the tile as they do in a decoder.
@@ -1281,9 +1218,6 @@ class j2k_tile : public j2k_tile_base {
   // code-blocks' passes and lengths, and sets the tile length and the length of each
   // layer's packets.  Can be called again after the code-blocks change.
   void build_packet_headers();
-  // Tile-part bytes (SOT and SOD markers, SOP markers and packets) of quality layers 0 to
-  // last; the tile-part size for the last layer.  After build_packet_headers().
-  OPENHTJ2K_NODISCARD uint64_t get_layers_size(uint16_t last) const;
   // create packets in encoding
   void construct_packets(j2k_main_header &main_header);
   // write packets into destination

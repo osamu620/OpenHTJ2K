@@ -21,12 +21,6 @@ license.
   built-in thread pool.
 - **Quality:** `Qfactor=0..100` sets the quality, much as in JPEG
   ([Qfactor](docs/qfactor.md)).
-- **Size, for HTJ2K (experimental):** `-rate` makes an HTJ2K codestream of a
-  given size, usually within a few bytes of it.
-  - Post-compression rate-distortion optimisation (PCRD-opt) cuts each HT
-    code-block after its cleanup, SigProp or MagRef pass.
-  - It also works with the Part 1 block coder, which can add quality layers.
-  - See [rate control](docs/cli_encoder.md#rate-control).
 - **File formats:** codestreams (`.j2c`, `.j2k`, `.jhc`), JPH files (`.jph`,
   HTJ2K) and JP2 files (`.jp2`, Part 1). The tools read PGM, PPM, PGX and TIFF,
   and write PGM, PPM, PGX and RAW.
@@ -79,7 +73,6 @@ the WebAssembly build, [docs/wasm.md](docs/wasm.md).
 open_htj2k_enc -i input.ppm -o out.jph Qfactor=90            # lossy HTJ2K, quality 90
 open_htj2k_enc -i input.ppm -o out.j2c Creversible=yes       # lossless
 open_htj2k_enc -i input.ppm -o out.jp2 Cmodes=0 Qfactor=90   # Part 1, for any JPEG 2000 decoder
-open_htj2k_enc -i input.ppm -o out.j2c -rate 1               # at most 1 bit per pixel
 
 open_htj2k_dec -i out.jph -o decoded.ppm
 open_htj2k_dec -i out.jph -o half.ppm -reduce 1              # half the width and height

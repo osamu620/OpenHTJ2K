@@ -221,7 +221,7 @@ void transcode_block(j2k_codeblock *bin, j2k_codeblock *bout, uint8_t roi, scrat
     if (sp_only && bout->num_passes == 3) {
       // The Part 1 block ended after its SigProp pass: keep the cleanup segment and the
       // refinement segment as far as the SigProp bits, whose last byte stands alone (the cut
-      // rate control makes).  Without SigProp bits it is the cleanup pass alone, unless the
+      // ht_refinement_info gives).  Without SigProp bits it is the cleanup pass alone, unless the
       // layers are kept: the SigProp pass then stays, with no bytes, so that its packet still
       // adds it (an empty refinement segment is not decoded, ISO/IEC 15444-15, B.3).
       const uint32_t Lref     = bout->pass_length[2];
@@ -331,7 +331,7 @@ struct p1_scratch_t {
   std::vector<uint32_t> ctx;    // Part 1 decoder contexts (a Part 1 block of a mixed codestream)
   std::vector<int32_t> enc;     // the indices in the form the encoder takes
   std::vector<uint32_t> cut;    // the passes of the output block up to each layer
-  ht_rd_info rd;                // the encoder's record of every pass (lengths, prefixes)
+  p1_cut_record rec;            // the encoder's record of every pass (lengths, prefixes)
 };
 
 // A code-block of the output with no passes; it keeps the largest number of missing MSBs, so that its
@@ -499,24 +499,24 @@ void part1_block(j2k_codeblock *bin, j2k_codeblock *bout, uint8_t roi, const lay
   for (uint16_t l = 0; l < Q; ++l)
     inner = inner || (sc.cut[l] > 0 && sc.cut[l] < static_cast<uint32_t>(Z_out));
 
-  ht_rd_info &rd        = sc.rd;
-  rd.p_coded            = static_cast<uint8_t>(q);
-  rd.p1_prefix          = inner;
-  bout->rd              = &rd;
+  p1_cut_record &rec    = sc.rec;
+  rec.p_coded           = static_cast<uint8_t>(q);
+  rec.prefixes          = inner;
+  bout->cuts            = &rec;
   bout->sample_buf      = sc.enc.data();
   bout->blksampl_stride = stride;
   bout->pre_quantized   = true;
   bout->pre_or_val      = 1;
   const int32_t coded   = ebcot_encode(bout, 0);
-  bout->rd              = nullptr;
+  bout->cuts            = nullptr;
   bout->sample_buf      = nullptr;
-  if (coded < 0 || rd.p1_passes != static_cast<uint32_t>(Z_coded))
+  if (coded < 0 || rec.num_points != static_cast<uint32_t>(Z_coded))
     open_htj2k::detail::fail(
         "transcoder: a code-block cannot be coded with the Part 1 block coder (65535 bytes at most).");
 
   // pass_length[] holds the bytes from one boundary to the next, a boundary being the end of a layer's
-  // passes or of a codeword segment (as the encoder's rate control sets them).
-  const p1_rd_pass *pt = rd.p1.get();
+  // passes or of a codeword segment.
+  const p1_cut_point *pt = rec.points.get();
   const uint32_t full  = bout->length;
   uint32_t done        = 0;
   uint16_t li          = 0;
@@ -555,7 +555,7 @@ void part1_block(j2k_codeblock *bin, j2k_codeblock *bout, uint8_t roi, const lay
   bout->num_passes        = static_cast<uint8_t>(Z_out);
   bout->pass_length_count = static_cast<uint8_t>(Z_out);
   bout->length            = done;
-  rd.p1.reset();
+  rec.points.reset();
 }
 
 // Calls fn(block_in, block_out, ROI shift of the component) for every code-block, the two tiles being of

@@ -60,7 +60,7 @@ the container:
     those of ISO/IEC 15444-1, the same as `Creversible=no` and `Creversible=yes`. `irrev53` is the
     irreversible 5/3 of ISO/IEC 15444-2 (Part 2, Table G.4), which the codestream defines in an ATK
     marker; Rsiz then carries the Part 2 bits 15 and 7 (whole-sample symmetric kernels). It is
-    lossy and quantized with `Qstep`, not with `Qfactor` or `-rate`. Default follows
+    lossy and quantized with `Qstep`, not with `Qfactor`. Default follows
     `Creversible`; when both are given they must agree.
 - `Cdfs=B|H[,B|H...]` (experimental)
   - An arbitrary decomposition (ISO/IEC 15444-2, Annex F): the direction of each DWT level,
@@ -71,7 +71,7 @@ the container:
   - The codestream gets a DFS marker, a COC marker for each component that refers to it, and
     Rsiz bits 15 and 5 (arbitrary decomposition styles). Each sub-band's step size is the base
     step over the square root of the energy of its synthesis basis, always expounded
-    (`Qderived=yes` is refused). Not with `Qfactor`, `-rate` or `.jp2` output.
+    (`Qderived=yes` is refused). Not with `Qfactor` or `.jp2` output.
   - Works with every kernel, both block coders, tiles and image offsets. Memory: these
     decompositions are encoded from whole sub-band buffers instead of code-block rows, so a
     3840x2160 4:2:2 encode peaks at about 89 MB instead of 28 MB.
@@ -176,60 +176,6 @@ the container:
     such files. An OpenHTJ2K extension, not part of the guideline.
   - See [`qfactor.md`](qfactor.md#precision-scaled-qfactor-qscalebits).
 
-### Rate control
-
-- `-rate Float[,Float...]` *(experimental)*
-  - Target bit rate in bits per pixel of the image area: the codestream (without
-    any JPH or JP2 boxes) takes at most `rate × width × height / 8` bytes, usually within
-    a few bytes of it. Every code-block is cut at the truncation point that gives
-    the least squared error over the whole image:
-    - HT block coder (the default): after the cleanup pass of an HT set, its
-      SigProp pass or its MagRef pass, at any bit-plane.
-    - Part 1 block coder (`Cmodes=0` or its mode switches, all of which work):
-      after any of its coding passes. The codeword is terminated there, so the
-      codestream is one any JPEG 2000 decoder reads.
-  - Quality layers (Part 1 block coder only): a comma-separated list of rates
-    makes one quality layer per rate, in increasing order of rate whatever the
-    order given. Layer `l` and the layers below it take at most the `l`-th lowest
-    rate's bytes, so a decoder that stops after a layer (OpenJPEG `-l`, for
-    example) gets an image at that rate. The layers are placed from the lowest,
-    each at the least squared error given the layers below it. A code-block cut
-    that a later layer continues ends at the shortest prefix of its codeword that
-    decodes the passes so far; its last cut is terminated, as with one rate. On
-    the images measured, each layer of a five-layer codestream is within 0.05 dB
-    of a one-layer codestream at the same rate.
-  - Requires `Creversible=no` (the default), the 9/7 and the dyadic
-    decomposition (not `Ckernel=irrev53` or `Cdfs`); not with `Qfactor` or
-    `Cht_refine`. `Qstep` is the finest step size it can reach; without it,
-    `-rate` uses `1/2^(bit depth + 3)`.
-  - The output does not depend on the number of threads. AVX2 and AVX-512 builds
-    give the same codestream.
-  - It works with tiles, with image offsets and in the streaming encoder. No
-    wavelet samples are kept for the final cut. Each code-block is measured
-    as soon as its wavelet coefficients are ready, and coded once at the
-    passes that a running estimate of the threshold picks. Only the
-    code-blocks that the final cut moves to a higher bit-plane are transcoded,
-    from their coded passes.
-  - While the estimate rests on few code-blocks, HT code-blocks are coded at a
-    slope threshold up to √2 times lower than the estimate, which errs on the
-    fine side: passes coded too fine can be moved to a higher bit-plane by the
-    final cut, but passes coded too coarse cannot be refined.
-  - Speed, on a 3840x2160 12-bit RGB image, against an encode at the fixed
-    step size that gives the same size (whole-process time, Ryzen 9 9950X):
-    - HT at 0.96 bpp takes about 1.2 times as long on all threads and 2.2
-      times on one.
-    - Part 1 at 1 bpp takes about 1.1 and 2.4 times as long.
-  - Quality, measured as PSNR:
-    - On the same 12-bit image, HT at 0.96 bpp gives 34.10 dB, against
-      34.09 dB for the fixed step size of the same size. At 1 bpp, Part 1
-      gives 35.23 dB and HT 34.32 dB.
-    - The cut pays off most on content with large flat areas. On a 16-bit
-      4096x2160 frame of *Elephants Dream* at 2 bpp, HT gives 87.0 dB, against
-      74.1 dB for the fixed step size of the same size, and Part 1 gives
-      92.1 dB.
-    - Each layer of a five-layer Part 1 codestream is 0.02 to 0.05 dB above
-      OpenJPEG's five-layer encode of the same image.
-
 ### JPH, JP2 and component layout
 
 - `-jph_color_space RGB|YCC`
@@ -264,12 +210,6 @@ open_htj2k_enc -i input.ppm -o out.j2c Creversible=yes
 
 # Lossy encode at quality 90, write to JPH file format
 open_htj2k_enc -i input.ppm -o out.jph Qfactor=90
-
-# Lossy encode to 1 bit per pixel (experimental rate control)
-open_htj2k_enc -i input.ppm -o out.j2c -rate 1
-
-# Part 1 codestream in three quality layers: 0.25, 0.5 and 1 bit per pixel
-open_htj2k_enc -i input.ppm -o out.j2c Cmodes=0 -rate 0.25,0.5,1
 
 # Lossless Part 1 codestream in a JP2 file, readable by any JPEG 2000 decoder
 open_htj2k_enc -i input.ppm -o out.jp2 Cmodes=0 Creversible=yes
