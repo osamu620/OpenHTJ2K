@@ -94,9 +94,7 @@ foreach(_case "dfs_vertical;Cdfs=B,V;vertically only"
               "kernel_contradicts_reversible;Creversible=yes;Ckernel=irrev53;contradicts Creversible"
               "dfs_qfactor;Cdfs=B,H;Qfactor=90;not Qfactor"
               "irrev53_qfactor;Ckernel=irrev53;Qfactor=90;not Qfactor"
-              "dfs_derived;Cdfs=B,H;Qderived=yes;Qderived=no"
-              "dfs_rate;Cdfs=B,H;-rate;2;target size"
-              "irrev53_rate;Ckernel=irrev53;-rate;2;target size")
+              "dfs_derived;Cdfs=B,H;Qderived=yes;Qderived=no")
   list(GET _case 0 _t)
   list(REMOVE_AT _case 0)
   list(GET _case -1 _expect)

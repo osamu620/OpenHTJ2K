@@ -144,8 +144,7 @@ struct cod_params {
   uint8_t codeblock_style;
   // The wavelet: 0 the irreversible 9/7, 1 the reversible 5/3 (ISO/IEC 15444-1), 2 the
   // irreversible 5/3 (ISO/IEC 15444-2, Table G.4), which the codestream defines in an ATK
-  // marker of index 2.  2 makes a Part 2 codestream and takes no Qfactor, rate control or
-  // JP2 file format.
+  // marker of index 2.  2 makes a Part 2 codestream and takes no Qfactor or JP2 file format.
   uint8_t transformation;
   std::vector<uint8_t> PPx, PPy;
 };
@@ -223,18 +222,6 @@ class openhtj2k_encoder {
   // dropped: the result is not lossless.  The value is clamped per code-block so
   // that the cleanup pass keeps a significant sample.  HT block coding only.
   OPENHTJ2K_EXPORT void set_ht_refinement(uint8_t planes);
-  // EXPERIMENTAL: truncate the code-blocks so that the codestream (SOC to EOC, without
-  // any JPH or JP2 file-format boxes) takes at most `bytes` bytes, at the least squared error
-  // (PCRD optimisation over the HT SigProp/MagRef truncation points, or the coding passes
-  // of the Part 1 block coder).  0 (default) disables it.  The base step size
-  // (qcd_params) bounds the highest quality.  Requires the irreversible 9/7 wavelet, one
-  // quality layer and no Qfactor.
-  OPENHTJ2K_EXPORT void set_target_size(uint64_t bytes);
-  // EXPERIMENTAL: the same with quality layers, Part 1 block coder only: one target per
-  // layer (cod_params::number_of_layers of them, none decreasing), layer l and the layers
-  // below it taking at most bytes[l] bytes of the codestream.  The last target bounds
-  // the codestream.  An empty list disables it.
-  OPENHTJ2K_EXPORT void set_target_sizes(const std::vector<uint64_t> &bytes);
   // EXPERIMENTAL: an arbitrary decomposition (ISO/IEC 15444-2, Annex F), written as a DFS
   // marker: the direction of each decomposition level, finest first, as the DFS marker codes
   // it: 1 both directions, 2 horizontally only.  Levels past the last entry take the last
@@ -242,8 +229,7 @@ class openhtj2k_encoder {
   // levels in both directions shall come before the horizontal ones, and there shall be at
   // most cod_params::dwt_levels entries and at least one level; vertical-only levels (3) are
   // not supported.  Makes a Part 2 codestream with expounded quantization step sizes, and
-  // takes no Qfactor, derived quantization, rate control or JP2 file format.  invoke_* throws
-  // otherwise.
+  // takes no Qfactor, derived quantization or JP2 file format.  invoke_* throws otherwise.
   OPENHTJ2K_EXPORT void set_decomposition(const std::vector<uint8_t> &directions);
   OPENHTJ2K_EXPORT size_t invoke_line_based();
   OPENHTJ2K_EXPORT size_t

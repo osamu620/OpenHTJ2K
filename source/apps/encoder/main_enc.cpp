@@ -62,20 +62,6 @@
 // Stream readers (PNM / PGX / TIFF) live in the openhtj2k_imgio static lib;
 // see source/apps/imgio/imgio.hpp.
 
-// Codestream bytes for a rate in bits per pixel of a w x h image (0 for no rate).
-static uint64_t target_bytes(double bpp, uint32_t w, uint32_t h) {
-  if (bpp <= 0.0) return 0;
-  const double bytes = bpp * static_cast<double>(w) * static_cast<double>(h) / 8.0;
-  return (bytes < 1.0) ? 1 : static_cast<uint64_t>(bytes);
-}
-
-// The bytes of each quality layer's target rate.
-static std::vector<uint64_t> target_bytes(const std::vector<double> &bpp, uint32_t w, uint32_t h) {
-  std::vector<uint64_t> bytes;
-  for (double r : bpp) bytes.push_back(target_bytes(r, w, h));
-  return bytes;
-}
-
 // The image (Sorigin plus its size) has to end within 2^31 - 1, the largest extent supported.
 static bool fits_reference_grid(const element_siz_local &origin, const element_siz_local &size) {
   if (uint64_t{origin.x} + size.x > INT32_MAX || uint64_t{origin.y} + size.y > INT32_MAX) {
@@ -198,8 +184,7 @@ int main(int argc, char *argv[]) {
     cod_s.use_SOP                       = args.is_use_sop();
     cod_s.use_EPH                       = args.is_use_eph();
     cod_s.progression_order             = args.get_progression();
-    cod_s.number_of_layers =
-        static_cast<uint16_t>(args.get_target_rates().empty() ? 1 : args.get_target_rates().size());
+    cod_s.number_of_layers              = 1;
     cod_s.use_color_trafo               = args.get_ycc();
     cod_s.dwt_levels                    = args.get_dwt_levels();
     cod_s.codeblock_style               = args.get_cblk_modes();
@@ -215,12 +200,8 @@ int main(int argc, char *argv[]) {
     qcd_s.number_of_guardbits = args.get_num_guard();
     qcd_s.base_step           = args.get_basestep_size();
     if (qcd_s.base_step == 0.0) {
-      // A target rate truncates from a finer step than the default.
-      const int extra = (args.get_target_rate() > 0.0) ? 3 : 0;
-      qcd_s.base_step = 1.0f / static_cast<float>(1u << (bd_s + extra));
+      qcd_s.base_step = 1.0f / static_cast<float>(1u << bd_s);
     }
-    const std::vector<uint64_t> target_s =
-        target_bytes(args.get_target_rates(), image_size_s.x, image_size_s.y);
 
     std::vector<int32_t *> empty_input;
     uint8_t color_space_s = args.jph_color_space;
@@ -233,7 +214,6 @@ int main(int argc, char *argv[]) {
       encoder.set_visual_weighting(args.get_csf_model(), args.get_csf_ppd(), args.get_csf_zoom());
       encoder.set_component_types(args.get_csf_ctype(0), args.get_csf_ctype(1), args.get_csf_ctype(2));
       encoder.set_ht_refinement(args.get_ht_refine());
-      encoder.set_target_sizes(target_s);
       encoder.set_decomposition(args.get_dfs_levels());
       encoder.set_chroma_csf_reuse_luma(args.get_csf_chroma_reuse_luma());
       encoder.set_qfactor_weights(args.get_qweights());
@@ -299,8 +279,7 @@ int main(int argc, char *argv[]) {
     cod.use_SOP                       = args.is_use_sop();
     cod.use_EPH                       = args.is_use_eph();
     cod.progression_order             = args.get_progression();
-    cod.number_of_layers =
-        static_cast<uint16_t>(args.get_target_rates().empty() ? 1 : args.get_target_rates().size());
+    cod.number_of_layers              = 1;
     cod.use_color_trafo               = args.get_ycc();
     cod.dwt_levels                    = args.get_dwt_levels();
     cod.codeblock_style               = args.get_cblk_modes();
@@ -316,10 +295,8 @@ int main(int argc, char *argv[]) {
     qcd.number_of_guardbits = args.get_num_guard();
     qcd.base_step           = args.get_basestep_size();
     if (qcd.base_step == 0.0) {
-      const int extra = (args.get_target_rate() > 0.0) ? 3 : 0;
-      qcd.base_step   = 1.0f / static_cast<float>(1u << (img.get_max_bpp() + extra));
+      qcd.base_step = 1.0f / static_cast<float>(1u << img.get_max_bpp());
     }
-    const std::vector<uint64_t> target = target_bytes(args.get_target_rates(), image_size.x, image_size.y);
     uint8_t color_space   = args.jph_color_space;
 
     for (int i = 0; i < num_iterations; ++i) {
@@ -331,7 +308,6 @@ int main(int argc, char *argv[]) {
       encoder.set_visual_weighting(args.get_csf_model(), args.get_csf_ppd(), args.get_csf_zoom());
       encoder.set_component_types(args.get_csf_ctype(0), args.get_csf_ctype(1), args.get_csf_ctype(2));
       encoder.set_ht_refinement(args.get_ht_refine());
-      encoder.set_target_sizes(target);
       encoder.set_decomposition(args.get_dfs_levels());
       encoder.set_chroma_csf_reuse_luma(args.get_csf_chroma_reuse_luma());
       encoder.set_qfactor_weights(args.get_qweights());
