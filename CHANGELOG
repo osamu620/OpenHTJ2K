@@ -1,3 +1,15 @@
+# [Unreleased]
+
+## Performance
+- Encoder: encodes with many threads are faster. The streaming encoder
+  (`invoke_line_based_stream()`, which `open_htj2k_enc` uses) handed its
+  code-blocks to the thread pool one at a time, from the thread that runs the
+  DWT and bounds the encoder's speed, so a 4K encode became slower beyond about
+  8 threads. It now hands over the code-blocks of each strip at once. On a
+  Ryzen 9 9950X, a 4096 x 2160 16-bit RGB frame encodes losslessly in 41.2 ms
+  instead of 46.0 ms with 32 threads, and with `Qfactor=90` in 33.1 ms instead
+  of 40.1 ms with 16 threads. Encoded output is byte-identical.
+
 # [0.31.0] - 2026-12-07
 
 Part 2 encoding, and a choice of progression order in the transcoder. The
