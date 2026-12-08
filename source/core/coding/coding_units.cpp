@@ -448,6 +448,10 @@ struct fdwt_level_sink_ctx {
 #ifdef OPENHTJ2K_THREAD
   ThreadPool *enc_pool            = nullptr;
   std::atomic<int> *enc_remaining = nullptr;
+  // The code-blocks of the strip being dispatched, handed to the pool in one
+  // push_batch.  Reused for every strip of this level (only the thread that
+  // runs this level's FDWT dispatches), so it allocates once.
+  std::vector<j2k_codeblock *> dispatch_blocks;
 #endif
 };
 
@@ -1294,7 +1298,9 @@ inline void dec_strip_barrier_wait(std::atomic<int> &cnt) {
 
 // Full definition of enc_overlap_dispatch (declared earlier).
 // Placed here so ThreadPool, g_cblk_pool, TlPoolSlot, and htj2k_encode are
-// visible.  PR2 restores the pool->push fast path; each pushed lambda also
+// visible.  With a pool, the strip's code-blocks are gathered first and
+// pushed with one push_batch (one lock hold instead of one per code-block, on
+// this thread, which is the encoder's critical path); each pushed lambda also
 // decrements c->strip_remaining[slot_idx] when its cblk completes, so
 // stamp_strip_pointers's wait barrier observes a true zero before reusing
 // the slot.  slot_idx is computed once per dispatch from (br % strip_N) and
@@ -1305,6 +1311,10 @@ static void enc_overlap_dispatch(fdwt_level_sink_ctx *c, int32_t br) {
   const int32_t slot_idx = (c->strip_N <= 1) ? 0 : (br % c->strip_N);
   std::atomic<int> *slot_remaining =
       (c->strip_remaining != nullptr) ? &c->strip_remaining[slot_idx] : nullptr;
+#ifdef OPENHTJ2K_THREAD
+  const bool use_pool = c->enc_pool && c->enc_pool->num_threads() > 1;
+  c->dispatch_blocks.clear();
+#endif
   for (uint32_t p = 0; p < cr->npw * cr->nph; ++p) {
     j2k_precinct *cp = cr->access_precinct(p);
     for (uint8_t b = 0; b < cr->num_bands; ++b) {
@@ -1320,40 +1330,43 @@ static void enc_overlap_dispatch(fdwt_level_sink_ctx *c, int32_t br) {
         j2k_codeblock *block =
             cpb->access_codeblock(cx + static_cast<uint32_t>(cy_local) * cpb->num_codeblock_x);
 #ifdef OPENHTJ2K_THREAD
-        if (c->enc_pool && c->enc_pool->num_threads() > 1) {
-          using EPC = j2k_tile::EncodePoolCtx;
-          c->enc_remaining->fetch_add(1, std::memory_order_relaxed);
-          EPC *epc         = c->enc_epc;
-          uint8_t ROIshift = c->enc_ROIshift;
-          // Lambda holds 4 captures = 32 bytes (InlineTask's hard cap):
-          // epc, block, ROIshift, slot_remaining.  The tile-wide remaining
-          // counter is reached via epc->tile_remaining instead of being
-          // captured directly — see EncodePoolCtx::tile_remaining.
-          c->enc_pool->push([epc, block, ROIshift, slot_remaining]() {
-            g_cblk_pool = claim_cblk_pool(epc);
-            encode_codeblock(block, ROIshift);
-            g_cblk_pool = nullptr;
-            // Per-slot decrement: pairs with stamp_strip_pointers's
-            // release-store of cblk_count.  When this hits 0 the slot is
-            // available for the next stamp.
-            if (slot_remaining) slot_remaining->fetch_sub(1, std::memory_order_release);
-            epc->tile_remaining->fetch_sub(1, std::memory_order_release);
-          });
-        } else {
-          g_cblk_pool = c->enc_epc->pools[0].get();
-          encode_codeblock(block, c->enc_ROIshift);
-          g_cblk_pool = nullptr;
-          if (slot_remaining) slot_remaining->fetch_sub(1, std::memory_order_release);
+        if (use_pool) {
+          c->dispatch_blocks.push_back(block);
+          continue;
         }
-#else
+#endif
         g_cblk_pool = c->enc_epc->pools[0].get();
         encode_codeblock(block, c->enc_ROIshift);
         g_cblk_pool = nullptr;
         if (slot_remaining) slot_remaining->fetch_sub(1, std::memory_order_release);
-#endif
       }
     }
   }
+#ifdef OPENHTJ2K_THREAD
+  if (!c->dispatch_blocks.empty()) {
+    using EPC = j2k_tile::EncodePoolCtx;
+    // Count the whole strip in before any of it can finish.
+    c->enc_remaining->fetch_add(static_cast<int>(c->dispatch_blocks.size()), std::memory_order_relaxed);
+    EPC *epc         = c->enc_epc;
+    uint8_t ROIshift = c->enc_ROIshift;
+    c->enc_pool->push_batch(c->dispatch_blocks, [epc, ROIshift, slot_remaining](j2k_codeblock *block) {
+      // Lambda holds 4 captures = 32 bytes (InlineTask's hard cap):
+      // epc, block, ROIshift, slot_remaining.  The tile-wide remaining
+      // counter is reached via epc->tile_remaining instead of being
+      // captured directly — see EncodePoolCtx::tile_remaining.
+      return [epc, block, ROIshift, slot_remaining]() {
+        g_cblk_pool = claim_cblk_pool(epc);
+        encode_codeblock(block, ROIshift);
+        g_cblk_pool = nullptr;
+        // Per-slot decrement: pairs with stamp_strip_pointers's
+        // release-store of cblk_count.  When this hits 0 the slot is
+        // available for the next stamp.
+        if (slot_remaining) slot_remaining->fetch_sub(1, std::memory_order_release);
+        epc->tile_remaining->fetch_sub(1, std::memory_order_release);
+      };
+    });
+  }
+#endif
 }
 
 // ceil_div_pow2(a, n), ceil(a / 2^n) for any n, is in utils.hpp.
