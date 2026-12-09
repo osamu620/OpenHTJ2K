@@ -1280,14 +1280,29 @@ size_t ThreadPool::users_ = 0;
 
 // Local "wait for N outstanding worker tasks" helper used by
 // j2k_tile::decode_line_based_stream to barrier the per-component
-// strip-pull tasks.  Mirrors subband_row_buf.cpp's spin_wait but is
-// private to this translation unit.  The calling thread drains work
-// from the shared pool queue via try_run_one() while blocked, so it
-// contributes to draining its own tasks' nested HT subtasks.
+// strip-pull tasks, and by the encoder to wait for its code-block tasks.
+// Mirrors subband_row_buf.cpp's spin_wait but is private to this
+// translation unit.  The calling thread drains work from the shared pool
+// queue via try_run_one() while blocked, so it contributes to draining
+// its own tasks' nested HT subtasks, and the wait never depends on a
+// worker waking up: a worker can sleep through its wake-up (glibc before
+// 2.41 can lose a condition-variable signal, sourceware bug 25847), or
+// every worker can be busy with another instance's tasks.
 namespace {
 inline void dec_strip_barrier_wait(std::atomic<int> &cnt) {
   auto *p = ThreadPool::get();
   while (cnt.load(std::memory_order_acquire) > 0) {
+    if (p && p->try_run_one()) continue;
+    std::this_thread::yield();
+  }
+}
+
+// The same for the future of a task given to ThreadPool::enqueue(): waits until it is ready,
+// running queued tasks meanwhile.
+template <typename T>
+inline void pool_wait_future(std::future<T> &f) {
+  auto *p = ThreadPool::get();
+  while (f.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     if (p && p->try_run_one()) continue;
     std::this_thread::yield();
   }
@@ -4320,11 +4335,12 @@ void j2k_tile_component::create_resolutions(uint16_t numlayers, bool line_based,
   std::vector<std::future<int>> results;
   // Declared after res_guard, so on an exception it runs first: the create_precincts
   // tasks already queued must finish before the guard frees the resolutions they build.
+  // Both waits run queued tasks meanwhile (see pool_wait_future).
   struct wait_for_tasks {
     std::vector<std::future<int>> &tasks;
     ~wait_for_tasks() {
       for (auto &task : tasks) {
-        if (task.valid()) task.wait();
+        if (task.valid()) pool_wait_future(task);
       }
     }
   } drain_on_unwind{results};
@@ -4381,6 +4397,7 @@ void j2k_tile_component::create_resolutions(uint16_t numlayers, bool line_based,
   }
 #ifdef OPENHTJ2K_THREAD
   for (auto &result : results) {
+    pool_wait_future(result);
     (void)result.get();
   }
 #endif
@@ -7933,7 +7950,7 @@ uint8_t *j2k_tile::encode_line_based() {
           }
         }
       }
-      while (enc_remaining.load(std::memory_order_acquire) > 0) std::this_thread::yield();
+      dec_strip_barrier_wait(enc_remaining);  // runs queued tasks while it waits
     }
   };
 #else
@@ -8122,7 +8139,7 @@ uint8_t *j2k_tile::encode_line_based_stream(
           }
         }
       }
-      while (enc_remaining.load(std::memory_order_acquire) > 0) std::this_thread::yield();
+      dec_strip_barrier_wait(enc_remaining);  // runs queued tasks while it waits
     }
   };
 #else
@@ -8587,9 +8604,10 @@ uint8_t *j2k_tile::encode_line_based_stream(
 
   for (uint16_t c = 0; c < num_components; ++c) tcomp[c].finalize_line_encode();
 
-    // Wait for all overlapped HT block encoder tasks dispatched from the DWT sink.
+    // Wait for all overlapped HT block encoder tasks dispatched from the DWT sink, running
+    // queued tasks meanwhile (see dec_strip_barrier_wait).
 #ifdef OPENHTJ2K_THREAD
-  while (enc_remaining.load(std::memory_order_acquire) > 0) std::this_thread::yield();
+  dec_strip_barrier_wait(enc_remaining);
 #endif
 
   // For components that used the overlap path, HL/LH/HH are already encoded.

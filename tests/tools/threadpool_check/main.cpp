@@ -31,10 +31,15 @@
 //     initial capacity (several instances encoding large images at the same time used to
 //     overflow it, and the throw part-way through a batch crashed a worker);
 //   * inside a SingleThreadScope, get() returns no pool, so an instance created with one thread
-//     runs on the calling thread even when another instance has created the pool.
+//     runs on the calling thread even when another instance has created the pool;
+//   * an encode finishes while every worker is busy elsewhere: the encoding thread runs its own
+//     code-block tasks while it waits for them, so it never depends on a worker waking up (glibc
+//     before 2.41 can lose a condition-variable signal, sourceware bug 25847).
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <functional>
 #include <thread>
 #include <vector>
 
@@ -45,8 +50,13 @@
 using open_htj2k::ThreadPool;
 
 #if !defined(_WIN32) || defined(OHTJ2K_STATIC)
-// A 1024x1024 three-component 8-bit image, encoded losslessly on the calling thread.
-static std::vector<uint8_t> encode_test_image() {
+static int32_t test_sample(uint32_t x, uint32_t y, uint16_t c) {
+  return static_cast<int32_t>((x * 7 + y * 13 + c * 61) & 255);
+}
+
+// A 1024x1024 three-component 8-bit image, encoded losslessly with `threads` threads, from rows
+// (invoke_line_based_stream) or from whole planes (invoke_line_based).
+static std::vector<uint8_t> encode_test_image(uint32_t threads = 1, bool from_rows = true) {
   const uint32_t W = 1024, H = 1024;
   open_htj2k::siz_params siz{};
   siz.Xsiz = siz.XTsiz = W;
@@ -65,15 +75,62 @@ static std::vector<uint8_t> encode_test_image() {
   open_htj2k::qcd_params qcd{};
   qcd.number_of_guardbits = 1;
   qcd.base_step           = 1.0 / 256;
-  std::vector<int32_t *> none;
+  std::vector<std::vector<int32_t>> planes;
+  std::vector<int32_t *> input;
+  if (!from_rows) {
+    planes.assign(3, std::vector<int32_t>(static_cast<size_t>(W) * H));
+    for (uint16_t c = 0; c < 3; ++c) {
+      for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x) planes[c][static_cast<size_t>(y) * W + x] = test_sample(x, y, c);
+      input.push_back(planes[c].data());
+    }
+  }
   std::vector<uint8_t> out;
-  open_htj2k::openhtj2k_encoder enc("", none, siz, cod, qcd, 0xFF, false, 0, 1);
+  open_htj2k::openhtj2k_encoder enc("", input, siz, cod, qcd, 0xFF, false, 0, threads);
   enc.set_output_buffer(out);
-  enc.invoke_line_based_stream([](uint32_t y, int32_t **rows, uint16_t nc) {
-    for (uint16_t c = 0; c < nc; ++c)
-      for (uint32_t x = 0; x < W; ++x) rows[c][x] = static_cast<int32_t>((x * 7 + y * 13 + c * 61) & 255);
-  });
+  if (from_rows) {
+    enc.invoke_line_based_stream([](uint32_t y, int32_t **rows, uint16_t nc) {
+      for (uint16_t c = 0; c < nc; ++c)
+        for (uint32_t x = 0; x < W; ++x) rows[c][x] = test_sample(x, y, c);
+    });
+  } else {
+    enc.invoke_line_based();
+  }
   return out;
+}
+
+// Decodes the test image to rows (invoke_line_based_stream) or to whole planes
+// (invoke_line_based) with `threads` threads; true if every sample matches the source.
+static bool decode_matches(const std::vector<uint8_t> &j2c, uint32_t threads, bool to_rows) {
+  open_htj2k::openhtj2k_decoder dec(j2c.data(), j2c.size(), 0, threads);
+  dec.parse();
+  std::vector<uint32_t> w, h;
+  std::vector<uint8_t> d;
+  std::vector<bool> s;
+  bool ok    = true;
+  size_t got = 0;
+  if (to_rows) {
+    dec.invoke_line_based_stream(
+        [&ok, &got](uint32_t y, int32_t *const *rows, uint16_t nc) {
+          for (uint16_t c = 0; c < nc; ++c)
+            for (uint32_t x = 0; x < 1024; ++x) ok = ok && rows[c][x] == test_sample(x, y, c);
+          got += nc;
+        },
+        w, h, d, s);
+  } else {
+    std::vector<int32_t *> planes;
+    dec.invoke_line_based(planes, w, h, d, s);
+    for (size_t c = 0; c < planes.size(); ++c) {
+      const uint16_t comp = static_cast<uint16_t>(c);
+      for (uint32_t y = 0; y < h[c]; ++y) {
+        const int32_t *row = planes[c] + static_cast<size_t>(y) * w[c];
+        for (uint32_t x = 0; x < w[c]; ++x) ok = ok && row[x] == test_sample(x, y, comp);
+      }
+      got += h[c];
+      delete[] planes[c];
+    }
+  }
+  return ok && got == 3 * 1024;
 }
 
 // Parses and decodes; returns the number of tasks the pool's worker threads ran meanwhile.
@@ -197,6 +254,74 @@ int main() {
                   static_cast<unsigned long long>(st.tasks));
       if (!ok) ++failures;
     }
+  }
+
+  // Every worker of the shared pool is held by a task that does not finish until released, as if
+  // each had slept through its wake-up.  Encodes and decodes through every entry point must still
+  // finish, running their tasks on the calling thread: encodes give the bytes of a one-thread
+  // encode, decodes the source samples.  Up to 0.31.0 the encoder's last waits only yielded and
+  // setting up a tile waited on futures, so both waited for the workers.
+  {
+    const std::vector<uint8_t> expected_rows   = encode_test_image(1, true);
+    const std::vector<uint8_t> expected_planes = encode_test_image(1, false);
+    struct Job {
+      const char *what;
+      std::function<bool()> run;
+    };
+    const std::vector<Job> jobs = {
+        {"encode with invoke_line_based_stream()",
+         [&expected_rows]() { return encode_test_image(4, true) == expected_rows; }},
+        {"encode with invoke_line_based()",
+         [&expected_planes]() { return encode_test_image(4, false) == expected_planes; }},
+        {"decode with invoke_line_based_stream()",
+         [&expected_rows]() { return decode_matches(expected_rows, 4, true); }},
+        {"decode with invoke_line_based()",
+         [&expected_rows]() { return decode_matches(expected_rows, 4, false); }},
+    };
+    ThreadPool::retain();
+    ThreadPool *shared    = ThreadPool::instance(4);
+    const size_t nworkers = shared->num_threads();
+    std::atomic<bool> release(false);
+    std::atomic<size_t> holding(0);
+    for (size_t i = 0; i < nworkers; ++i) {
+      shared->push([&release, &holding]() {
+        holding.fetch_add(1);
+        while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      });
+    }
+    const auto start = std::chrono::steady_clock::now();
+    while (holding.load() < nworkers && std::chrono::steady_clock::now() - start < std::chrono::seconds(10))
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (holding.load() < nworkers) {
+      std::printf("FAIL: only %zu of %zu workers took a holding task\n", holding.load(), nworkers);
+      ++failures;
+    } else {
+      for (const Job &job : jobs) {
+        std::atomic<bool> done(false);
+        bool same = false;
+        std::thread runner([&job, &same, &done]() {
+          same = job.run();
+          done.store(true);
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        while (!done.load() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30))
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const bool finished = done.load();
+        if (!finished) release.store(true);  // let the job finish, so its thread can be joined
+        runner.join();
+        if (!finished) {
+          std::printf("FAIL: %s did not finish in 30 s with every worker busy\n", job.what);
+          ++failures;
+        } else if (!same) {
+          std::printf("FAIL: %s with every worker busy gave a different result\n", job.what);
+          ++failures;
+        } else {
+          std::printf("ok   %s finished with every worker busy\n", job.what);
+        }
+      }
+    }
+    release.store(true);
+    ThreadPool::release();
   }
 #else
   std::printf("single-thread scope and decoder thread count: not checked with the Windows DLL\n");

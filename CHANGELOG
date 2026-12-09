@@ -10,6 +10,16 @@
   instead of 46.0 ms with 32 threads, and with `Qfactor=90` in 33.1 ms instead
   of 40.1 ms with 16 threads. Encoded output is byte-identical.
 
+## Fixed
+- Encoder and decoder: a thread that waits for its tasks in the thread pool now
+  runs queued tasks meanwhile everywhere. The encoder's waits for the
+  code-blocks of each precinct and, in `invoke_line_based_stream()`, at the end
+  of a tile, and the setup of each tile component, for encoding and decoding,
+  waited for a worker to take the tasks. With every worker busy with another
+  instance's tasks they waited for those, and a worker that slept through its
+  wake-up could have left them waiting for good (glibc before 2.41 can lose a
+  condition-variable signal, sourceware bug 25847). Output is unchanged.
+
 # [0.31.0] - 2026-12-07
 
 Part 2 encoding, and a choice of progression order in the transcoder. The
