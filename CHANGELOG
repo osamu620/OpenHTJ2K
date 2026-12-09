@@ -31,9 +31,14 @@
   On the way back, a Part 2 Rsiz is kept as it is, a CPF of a PRF profile
   (CPFnum 4095 or more), which was read from its first word only, now restores
   no profile, and the CPF 0.31.0 wrote for a Part 2 input is not read as a
-  profile. The output is unchanged for a Part 1 input whose Rsiz has bits 12-15
-  clear and is not 0x0FFF, and for an HTJ2K input without bit 15 in its Rsiz
-  whose CPF is one word below 0x1000: the conformance streams among them.
+  profile. An HTJ2K input whose CPF has the value 0, which A.6 does not allow,
+  keeps its Rsiz on the way back as before, and `-order` now checks that Rsiz:
+  it changed the order of such an input with Rsiz 0x4003 and wrote Rsiz 0x0003,
+  even with `-drop_profile`, and now refuses it, or writes Rsiz 0 with
+  `-drop_profile`. The output is unchanged for a Part 1 input whose Rsiz has
+  bits 12-15 clear and is not 0x0FFF, and for an HTJ2K input without bit 15 in
+  its Rsiz whose CPF is one word from 0x0001 to 0x0FFF: the conformance streams
+  among them.
 - Encoder and decoder: a thread that waits for its tasks in the thread pool now
   runs queued tasks meanwhile everywhere. The encoder's waits for the
   code-blocks of each precinct and, in `invoke_line_based_stream()`, at the end

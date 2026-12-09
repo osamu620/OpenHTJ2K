@@ -348,7 +348,8 @@ if(TARGET open_htj2k_transcode)
   # CPF); rsiz_part2_ht_old_cpf.j2c the same from 0.31.0, which wrote the whole Rsiz plus one (CPF
   # 0x8021): both go back to 0x8020, and take -order without -drop_profile.  rsiz_cinema2k_ht.j2c
   # (CPF 4) goes back to Rsiz 3; cpf_0004_0001.j2c (a PRF profile, 65539) to Rsiz 0; cpf_0000.j2c,
-  # rsiz_cinema2k_ht.j2c with Rsiz 0x4003 and a CPF of 0 (not allowed), keeps its Rsiz, 0x0003.
+  # rsiz_cinema2k_ht.j2c with Rsiz 0x4003 and a CPF of 0 (not allowed), keeps its Rsiz, 0x0003, so
+  # -order is refused, and -drop_profile gives Rsiz 0.
   # A PRF profile goes into the CPF: prf_rsiz_fff.j2k is prf_part1.j2k (PRF 4096) with Rsiz 0x0FFF,
   # and gets CPF 0x1001, or 1 with -drop_profile; prf_part2.j2k (Part 2, PRF 4096) gets CPF 0x1001
   # too, and prf_part2_ht.j2c, its HTJ2K transcode, is refused -order as PRF profile 4096.
@@ -358,6 +359,10 @@ if(TARGET open_htj2k_transcode)
   tc_order_header(cpf_profile_restore ${_tc_data}/rsiz_cinema2k_ht.j2c "" "ff5100290003")
   tc_order_header(cpf_prf_not_restored ${_tc_data}/cpf_0004_0001.j2c "" "ff5100290000")
   tc_order_header(cpf_zero_not_read ${_tc_data}/cpf_0000.j2c "" "ff5100290003")
+  tc_add(cpf_zero_order_refused INPUT ${_tc_data}/cpf_0000.j2c MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "Rsiz 0x0003.*-drop_profile")
+  tc_order_header(cpf_zero_order_drop ${_tc_data}/cpf_0000.j2c "-order@@RPCL@@-drop_profile"
+                  "ff5100290000")
   tc_order_header(cpf_prf_write ${_tc_data}/prf_rsiz_fff.j2k "" "ff5900041001")
   tc_order_header(cpf_prf_write_drop ${_tc_data}/prf_rsiz_fff.j2k "-order@@RPCL@@-drop_profile"
                   "ff5900040001;ff52000c00020001000504044000" "ff5600040001")
