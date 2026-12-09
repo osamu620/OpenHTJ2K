@@ -9,6 +9,13 @@
   Ryzen 9 9950X, a 4096 x 2160 16-bit RGB frame encodes losslessly in 41.2 ms
   instead of 46.0 ms with 32 threads, and with `Qfactor=90` in 33.1 ms instead
   of 40.1 ms with 16 threads. Encoded output is byte-identical.
+- Encoder: `invoke_line_based()` also hands over the code-blocks of each
+  precinct at once instead of one at a time, as does `invoke_line_based_stream()`
+  for the lowest resolution and for components it does not overlap with the
+  DWT. On a Ryzen 9 9950X, a 3840 x 2160 8-bit RGB frame encodes losslessly
+  through `invoke_line_based()` in 38.8 ms instead of 42.3 ms with 32 threads
+  (in four tiles, 42.7 ms instead of 46.7 ms). Encoded output is
+  byte-identical.
 
 ## Fixed
 - Encoder and decoder: a thread that waits for its tasks in the thread pool now
