@@ -17,6 +17,8 @@ on:
 
 jobs:
   build-and-deploy:
+    # The deploy needs this repository's Cloudflare credentials, so a fork can only fail here.
+    if: github.repository == 'osamu620/OpenHTJ2K'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
