@@ -795,7 +795,8 @@ int DFS_marker::write(j2c_dst_memory &dst) {
   dst.put_byte(Ids);
   // Two bits a level, finest first, packed into bytes from the most significant bit; the last
   // byte is padded with zero bits (Table A.25).
-  for (uint8_t b = 0; b < (Ids + 3) / 4; ++b) {
+  const uint8_t nbytes = static_cast<uint8_t>((Ids + 3) / 4);
+  for (uint8_t b = 0; b < nbytes; ++b) {
     uint8_t byte = 0;
     for (uint8_t j = 0; j < 4; ++j) {
       const size_t lvl = 4U * b + j;
