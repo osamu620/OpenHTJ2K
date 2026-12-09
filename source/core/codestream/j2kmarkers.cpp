@@ -376,6 +376,12 @@ uint64_t CPF_marker::get_CPFnum() const {
   return (v == 0) ? 0 : v - 1;
 }
 
+bool CPF_marker::has_value() const {
+  for (const uint16_t w : Pcpf)
+    if (w != 0) return true;
+  return false;
+}
+
 void CPF_marker::set_CPFnum(uint64_t n) {
   // n + 1 in 16-bit words, the low word first; n = UINT64_MAX needs a fifth word.
   Pcpf.clear();

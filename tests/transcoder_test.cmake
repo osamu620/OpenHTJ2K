@@ -327,8 +327,8 @@ if(TARGET open_htj2k_transcode)
   # rsiz_cinema2k_ht.j2c with other Pcpf words: 1004 (CPFnum 4099), 4001 (16384), 8004 (32771) and
   # 0004 0001 (65539), each refused, with the profile named.  With -drop_profile, cpf_8004 goes to
   # Part 1 with Rsiz 0 (a PRF profile is not restored).  prf_part2.j2k is prf_part1.j2k with Rsiz
-  # 0x8020 (Part 2): -drop_profile drops the PRF; the output keeps 0xC020 in its Rsiz, and its CPF
-  # is 1, as for every Part 2 input.
+  # 0x8020 (Part 2): -drop_profile drops the PRF; the output keeps 0xC020 in its Rsiz, and has no
+  # CPF, as a Part 2 input without a PRF.
   foreach(_c 1004:4099 4001:16384 8004:32771 0004_0001:65539)
     string(REPLACE ":" ";" _c "${_c}")
     list(GET _c 0 _w)
@@ -339,19 +339,34 @@ if(TARGET open_htj2k_transcode)
   tc_order_header(order_header_cpf_part2 ${_tc_data}/cpf_8004.j2c "-order@@RPCL@@-drop_profile"
                   "ff5100290000;ff52000c00020001000504040000")
   tc_order_header(order_header_prf_part2 ${_tc_data}/prf_part2.j2k "-order@@RPCL@@-drop_profile"
-                  "ff510029c020;ff52000c00020001000504044000;ff5900040001" "ff5600040001")
-  # The CPF as 15444-15 A.6 defines it: CPFnum + 1 in Pcpf, CPFnum being the profile, Rsiz bits
-  # 0-11, of the Part 1 codestream.  A Part 2 codestream (Rsiz bit 15) has no profile: CPF 1, and
-  # its capability bits go into the HTJ2K output's Rsiz and back.  rsiz_part2.j2k is p0_09 with Rsiz
-  # 0x8020; rsiz_part2_ht.j2c its HTJ2K transcode (Rsiz 0xC020, CPF 1); rsiz_part2_ht_old_cpf.j2c the
-  # same from a transcoder that wrote the whole Rsiz plus one (CPF 0x8021): both go back to 0x8020,
-  # and take -order without -drop_profile.  rsiz_cinema2k_ht.j2c (CPF 4) goes back to Rsiz 3;
-  # cpf_0004_0001.j2c (a PRF profile, 65539) to Rsiz 0.
-  tc_order_header(cpf_part2_write ${_tc_data}/rsiz_part2.j2k "" "ff510029c020;ff5900040001")
+                  "ff510029c020;ff52000c00020001000504044000" "ff5600040001;ff590004")
+  # The CPF as 15444-15 A.6 defines it: CPFnum + 1 in Pcpf, CPFnum being the profile of the Part 1
+  # codestream, Rsiz bits 0-11, or its PRF number (15444-1 A.5.3 allows a PRF when those bits are
+  # 4095, or Rsiz bit 14 or 15 is set).  The Rsiz of a Part 2 codestream (bit 15) holds no profile:
+  # its capability bits go into the HTJ2K output's Rsiz and back, and without a PRF it has no CPF.
+  # rsiz_part2.j2k is p0_09 with Rsiz 0x8020; rsiz_part2_ht.j2c its HTJ2K transcode (Rsiz 0xC020, no
+  # CPF); rsiz_part2_ht_old_cpf.j2c the same from 0.31.0, which wrote the whole Rsiz plus one (CPF
+  # 0x8021): both go back to 0x8020, and take -order without -drop_profile.  rsiz_cinema2k_ht.j2c
+  # (CPF 4) goes back to Rsiz 3; cpf_0004_0001.j2c (a PRF profile, 65539) to Rsiz 0; cpf_0000.j2c,
+  # rsiz_cinema2k_ht.j2c with Rsiz 0x4003 and a CPF of 0 (not allowed), keeps its Rsiz, 0x0003.
+  # A PRF profile goes into the CPF: prf_rsiz_fff.j2k is prf_part1.j2k (PRF 4096) with Rsiz 0x0FFF,
+  # and gets CPF 0x1001, or 1 with -drop_profile; prf_part2.j2k (Part 2, PRF 4096) gets CPF 0x1001
+  # too, and prf_part2_ht.j2c, its HTJ2K transcode, is refused -order as PRF profile 4096.
+  tc_order_header(cpf_part2_write ${_tc_data}/rsiz_part2.j2k "" "ff510029c020" "ff590004")
   tc_order_header(cpf_part2_restore ${_tc_data}/rsiz_part2_ht.j2c "" "ff5100298020")
   tc_order_header(cpf_part2_restore_old ${_tc_data}/rsiz_part2_ht_old_cpf.j2c "" "ff5100298020")
   tc_order_header(cpf_profile_restore ${_tc_data}/rsiz_cinema2k_ht.j2c "" "ff5100290003")
   tc_order_header(cpf_prf_not_restored ${_tc_data}/cpf_0004_0001.j2c "" "ff5100290000")
+  tc_order_header(cpf_zero_not_read ${_tc_data}/cpf_0000.j2c "" "ff5100290003")
+  tc_order_header(cpf_prf_write ${_tc_data}/prf_rsiz_fff.j2k "" "ff5900041001")
+  tc_order_header(cpf_prf_write_drop ${_tc_data}/prf_rsiz_fff.j2k "-order@@RPCL@@-drop_profile"
+                  "ff5900040001;ff52000c00020001000504044000" "ff5600040001")
+  tc_add(cpf_prf_refused INPUT ${_tc_data}/prf_rsiz_fff.j2k MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "PRF profile 4096.*-drop_profile")
+  tc_order_header(cpf_prf_part2_write ${_tc_data}/prf_part2.j2k "" "ff510029c020;ff5900041001")
+  tc_add(cpf_prf_part2_refused INPUT ${_tc_data}/prf_part2_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "PRF profile 4096.*-drop_profile")
+  tc_order_header(cpf_prf_part2_restore ${_tc_data}/prf_part2_ht.j2c "" "ff5100298020")
   tc_add(cpf_part2_order INPUT ${_tc_data}/rsiz_part2_ht_old_cpf.j2c TRANS_ARGS "-order@@RPCL")
   tc_add(cpf_part2_roundtrip INPUT ${_tc_data}/rsiz_part2.j2k)
   # A COD in a tile-part header takes the order too: marker_coc_tile_cod has a COD in the main header
