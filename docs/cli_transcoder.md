@@ -257,9 +257,9 @@ transcoder does not check the rules of each profile, so it refuses to change
 the order of a codestream that declares a profile other than Profile 0 or 1.
 With `-drop_profile` it changes the order and the output declares no profile
 (Rsiz 0 for a Part 1 output; for an HTJ2K one a CPF of 1, or none for a Part 2
-input). The output may then
-not meet the requirements of the input's profile. Asking for the order the
-input already has is not a change: the profile is kept.
+input). The output may then not meet the requirements of the input's profile.
+Asking for the order the input already has is not a change: the profile is
+kept.
 
 In a Part 2 codestream (Rsiz bit 15), the other Rsiz bits are Part 2
 capabilities, not a profile: its Rsiz holds no profile, and `-drop_profile`
@@ -354,10 +354,9 @@ decoder reconstructs the same image from the output as from the input.
   codestream (Rsiz bits 0-11). A CPFnum of 4095 or more is a profile given in a
   PRF marker segment, which the transcoder does not yet write back, so the
   output then declares no profile in its Rsiz. A CPF whose value is 0 is not
-  read: the Rsiz is kept.
-  The CAP and CPF marker segments are not written. The other
-  marker segments are handled as in the other direction (POC and PPM are not
-  written, PLT and TLM are written again).
+  read: the Rsiz is kept. The CAP and CPF marker segments are not written. The
+  other marker segments are handled as in the other direction (POC and PPM are
+  not written, PLT and TLM are written again).
 
 The output is smaller than the input: 61-96% of it on the HTJ2K conformance
 streams, 92% for the median one (MQ coding is more compact than HT). The
