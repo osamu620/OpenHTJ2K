@@ -17,11 +17,13 @@ on:
 jobs:
   warm:
     runs-on: ubuntu-latest
-    # On a workflow_run trigger only proceed if the upstream deploy succeeded.
-    # Other triggers (manual / push) bypass this guard.
+    # Only this repository serves the demo, so a fork has no cache to warm.  On a
+    # workflow_run trigger only proceed if the upstream deploy succeeded; other
+    # triggers (manual / push) bypass that part of the guard.
     if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.repository == 'osamu620/OpenHTJ2K' &&
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.conclusion == 'success')
     steps:
       - uses: actions/checkout@v5
       - name: Warm each URL listed in rtp-samples.txt
