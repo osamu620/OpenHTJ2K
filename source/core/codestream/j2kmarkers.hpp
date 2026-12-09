@@ -159,6 +159,8 @@ class CPF_marker : public j2k_marker_io_base {
   // allow; UINT64_MAX past 64 bits); set_CPFnum() writes as few as hold it.
   uint64_t get_CPFnum() const;
   void set_CPFnum(uint64_t n);
+  // false for a CPF whose value is 0 (every Pcpf word 0), which A.6 does not allow.
+  bool has_value() const;
 };
 
 /********************************************************************************

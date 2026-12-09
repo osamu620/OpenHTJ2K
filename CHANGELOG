@@ -20,16 +20,20 @@
 ## Fixed
 - Transcoder: the CPF marker segment of an HTJ2K output, and the Rsiz restored
   from it on the way back to Part 1, now follow ISO/IEC 15444-15 A.6: CPFnum is
-  bits 0-11 of the Part 1 Rsiz, read from all of the Pcpf words. The CPF was
-  the input's whole Rsiz plus one, so a Part 2 input (Rsiz 0x8020, say) got
-  CPF 0x8021, which A.6 reads as a PRF profile, and `-order` refused such an
-  output without `-drop_profile`; a Part 2 input now gets CPF 1 (no profile),
-  and keeps its Rsiz bits in the output's Rsiz as before. On the way back, a
-  Part 2 Rsiz is kept as it is, and a CPF of a PRF profile (CPFnum 4095 or
-  more), which was read from its first word only, now restores no profile.
-  The output is unchanged for a Part 1 input whose Rsiz has bits 12-15 clear,
-  and for an HTJ2K input without bit 15 in its Rsiz whose CPF is one word below
-  0x1000: the conformance streams among them.
+  bits 0-11 of the Part 1 Rsiz, or the number of the profile in its PRF marker
+  segment, read from all of the Pcpf words. The CPF was the input's whole Rsiz
+  plus one, so a Part 2 input (Rsiz 0x8020, say) got CPF 0x8021, which A.6
+  reads as a PRF profile, and `-order` refused such an output without
+  `-drop_profile`. A Part 2 Rsiz holds no profile: a Part 2 input now gets no
+  CPF, unless it has a PRF, and keeps its Rsiz bits in the output's Rsiz as
+  before. A profile in a PRF marker segment now goes into the CPF (a Part 1
+  input with Rsiz 0x0FFF and PRF 4096 gets CPF 0x1001, where it got 0x1000).
+  On the way back, a Part 2 Rsiz is kept as it is, a CPF of a PRF profile
+  (CPFnum 4095 or more), which was read from its first word only, now restores
+  no profile, and the CPF 0.31.0 wrote for a Part 2 input is not read as a
+  profile. The output is unchanged for a Part 1 input whose Rsiz has bits 12-15
+  clear and is not 0x0FFF, and for an HTJ2K input without bit 15 in its Rsiz
+  whose CPF is one word below 0x1000: the conformance streams among them.
 - Encoder and decoder: a thread that waits for its tasks in the thread pool now
   runs queued tasks meanwhile everywhere. The encoder's waits for the
   code-blocks of each precinct and, in `invoke_line_based_stream()`, at the end
