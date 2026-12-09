@@ -7905,6 +7905,13 @@ uint8_t *j2k_tile::encode_line_based() {
       uint8_t ROIshift;
       std::atomic<int> *remaining;
     };
+    // The first task_idx entries of enc_task_args, for push_batch.
+    struct ArgsRange {
+      EncTaskArgs *first, *last;
+      EncTaskArgs *begin() const { return first; }
+      EncTaskArgs *end() const { return last; }
+      size_t size() const { return static_cast<size_t>(last - first); }
+    };
     uint32_t max_total_cblks = 0;
     const size_t max_samples = precinct_sample_scratch(cr, max_total_cblks);
     if (max_total_cblks == 0) return;
@@ -7926,7 +7933,6 @@ uint8_t *j2k_tile::encode_line_based() {
           pbuf += QWx2 * QHx2;
         }
       }
-      enc_remaining.store(0, std::memory_order_relaxed);
       uint32_t task_idx = 0;
       for (uint8_t b = 0; b < cr->num_bands; ++b) {
         j2k_precinct_subband *cpb = cp->access_pband(b);
@@ -7934,21 +7940,27 @@ uint8_t *j2k_tile::encode_line_based() {
         for (uint32_t block_index = 0; block_index < num_cblks; ++block_index) {
           auto block = cpb->access_codeblock(block_index);
           if (pool && pool->num_threads() > 1) {
-            auto *ea = &enc_task_args[task_idx++];
-            *ea      = {epc, block, ROIshift, &enc_remaining};
-            enc_remaining.fetch_add(1, std::memory_order_relaxed);
-            pool->push([ea]() {
-              g_cblk_pool = claim_cblk_pool(ea->epc);
-              encode_codeblock(ea->block, ea->ROIshift);
-              g_cblk_pool = nullptr;
-              ea->remaining->fetch_sub(1, std::memory_order_release);
-            });
+            enc_task_args[task_idx++] = {epc, block, ROIshift, &enc_remaining};
           } else {
             g_cblk_pool = epc->pools[0].get();
             encode_codeblock(block, ROIshift);
             g_cblk_pool = nullptr;
           }
         }
+      }
+      // The precinct's code-blocks go to the pool with one push_batch: one lock hold and
+      // one round of wake-ups instead of one per code-block.
+      enc_remaining.store(static_cast<int>(task_idx), std::memory_order_relaxed);
+      if (task_idx > 0) {
+        pool->push_batch(ArgsRange{&enc_task_args[0], &enc_task_args[0] + task_idx}, [](EncTaskArgs &ea) {
+          EncTaskArgs *a = &ea;
+          return [a]() {
+            g_cblk_pool = claim_cblk_pool(a->epc);
+            encode_codeblock(a->block, a->ROIshift);
+            g_cblk_pool = nullptr;
+            a->remaining->fetch_sub(1, std::memory_order_release);
+          };
+        });
       }
       dec_strip_barrier_wait(enc_remaining);  // runs queued tasks while it waits
     }
@@ -8094,6 +8106,13 @@ uint8_t *j2k_tile::encode_line_based_stream(
       uint8_t ROIshift;
       std::atomic<int> *remaining;
     };
+    // The first task_idx entries of enc_task_args, for push_batch.
+    struct ArgsRange {
+      EncTaskArgs *first, *last;
+      EncTaskArgs *begin() const { return first; }
+      EncTaskArgs *end() const { return last; }
+      size_t size() const { return static_cast<size_t>(last - first); }
+    };
     uint32_t max_total_cblks = 0;
     const size_t max_samples = precinct_sample_scratch(cr, max_total_cblks);
     if (max_total_cblks == 0) return;
@@ -8115,7 +8134,6 @@ uint8_t *j2k_tile::encode_line_based_stream(
           pbuf += QWx2 * QHx2;
         }
       }
-      enc_remaining.store(0, std::memory_order_relaxed);
       uint32_t task_idx = 0;
       for (uint8_t b = 0; b < cr->num_bands; ++b) {
         j2k_precinct_subband *cpb = cp->access_pband(b);
@@ -8123,21 +8141,27 @@ uint8_t *j2k_tile::encode_line_based_stream(
         for (uint32_t block_index = 0; block_index < num_cblks; ++block_index) {
           auto block = cpb->access_codeblock(block_index);
           if (pool && pool->num_threads() > 1) {
-            auto *ea = &enc_task_args[task_idx++];
-            *ea      = {epc, block, ROIshift, &enc_remaining};
-            enc_remaining.fetch_add(1, std::memory_order_relaxed);
-            pool->push([ea]() {
-              g_cblk_pool = claim_cblk_pool(ea->epc);
-              encode_codeblock(ea->block, ea->ROIshift);
-              g_cblk_pool = nullptr;
-              ea->remaining->fetch_sub(1, std::memory_order_release);
-            });
+            enc_task_args[task_idx++] = {epc, block, ROIshift, &enc_remaining};
           } else {
             g_cblk_pool = epc->pools[0].get();
             encode_codeblock(block, ROIshift);
             g_cblk_pool = nullptr;
           }
         }
+      }
+      // The precinct's code-blocks go to the pool with one push_batch: one lock hold and
+      // one round of wake-ups instead of one per code-block.
+      enc_remaining.store(static_cast<int>(task_idx), std::memory_order_relaxed);
+      if (task_idx > 0) {
+        pool->push_batch(ArgsRange{&enc_task_args[0], &enc_task_args[0] + task_idx}, [](EncTaskArgs &ea) {
+          EncTaskArgs *a = &ea;
+          return [a]() {
+            g_cblk_pool = claim_cblk_pool(a->epc);
+            encode_codeblock(a->block, a->ROIshift);
+            g_cblk_pool = nullptr;
+            a->remaining->fetch_sub(1, std::memory_order_release);
+          };
+        });
       }
       dec_strip_barrier_wait(enc_remaining);  // runs queued tasks while it waits
     }
