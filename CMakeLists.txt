@@ -1,10 +1,7 @@
 cmake_minimum_required(VERSION 3.13)
 
 # MSVC: choose the C runtime through CMAKE_MSVC_RUNTIME_LIBRARY (default /MD,
-# /MDd for Debug), as package managers and consuming projects expect.  The
-# compiler flags set below replace CMAKE_CXX_FLAGS_<CONFIG>, where the runtime
-# flag lived under the old policy, leaving the runtime to the build tool (the
-# static CRT for Ninja and other command-line generators).
+# /MDd for Debug), as package managers and consuming projects expect.
 if(POLICY CMP0091)
   cmake_policy(SET CMP0091 NEW)
 endif()
@@ -233,7 +230,10 @@ if(OPENHTJ2K_QUIC AND NOT EMSCRIPTEN)
   endif()
 endif()
 
-# Compiler optimization settings
+# Compiler settings.  The flags below are added to those that CMake, a toolchain file (such as a
+# package manager's), or the command line set: CMAKE_CXX_FLAGS_<CONFIG> are not replaced, so that
+# per-configuration flags reach the compiler.  Without them, Release builds use CMake's -O3 -DNDEBUG
+# (/O2 /Ob2 /DNDEBUG with MSVC).
 if(NOT MSVC)
   set(CMAKE_CXX_FLAGS
       "${CMAKE_CXX_FLAGS} -Wall -Wextra -Wconversion -Wsign-conversion -Wunused-parameter -Wformat=0 -fexceptions"
@@ -247,28 +247,22 @@ if(NOT MSVC)
   if(NOT COMPILER_SUPPORTS_CXX17)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-attributes")
   endif()
-  set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS} -O0 -g")
-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} -O3 -DNDEBUG")
-  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} -O3 -g -DNDEBUG")
+  # RelWithDebInfo optimizes as Release does (CMake's default is -O2), so that a profile shows the
+  # code that Release builds run.
+  string(APPEND CMAKE_CXX_FLAGS_RELWITHDEBINFO " -O3")
 else()
   set(CMAKE_CXX_FLAGS
       "${CMAKE_CXX_FLAGS} /wd5051 /D \"_CRT_SECURE_NO_WARNINGS\""
   )
-  set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS} /Od /DDEBUG /ZI")
-  # NDEBUG as in the other compilers' release flags (and as CMake and vcpkg set it, which
-  # these lines replace): without it the library's assert()s stayed live in MSVC release
-  # builds and aborted the process.  /Zi rather than /ZI (edit and continue), which goes
-  # with optimised code and with /fsanitize=address.
-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} /Ox /DNDEBUG")
-  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} /O2 /Zi /DNDEBUG")
+  # As above: CMake's default for RelWithDebInfo inlines only functions declared inline (/Ob1).
+  string(APPEND CMAKE_CXX_FLAGS_RELWITHDEBINFO " /Ob2")
 endif ()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Intel$") # Intel Compiler Classic
   message(STATUS "Intel compiler")
-  set(CMAKE_CXX_FLAGS "-Wall -Wextra -Wconversion -Wsign-conversion -Wunused-parameter -Wformat=0 -fexceptions -fcolor-diagnostics")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -diag-disable=10441 -Wno-conversion -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer")
-  set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS} -O0 -p")
-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} -O3 -DNDEBUG -ipo")
-  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} -O3 -g -DNDEBUG")
+  string(APPEND CMAKE_CXX_FLAGS " -fcolor-diagnostics -diag-disable=10441 -Wno-conversion")
+  string(APPEND CMAKE_CXX_FLAGS " -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer")
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -p")
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -ipo")
 endif()
 
 if(NOT EMSCRIPTEN)

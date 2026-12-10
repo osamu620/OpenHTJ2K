@@ -48,6 +48,18 @@
   wake-up could have left them waiting for good (glibc before 2.41 can lose a
   condition-variable signal, sourceware bug 25847). Output is unchanged.
 
+## Build and packaging
+- The build adds its compiler flags to the per-configuration ones
+  (`CMAKE_CXX_FLAGS_<CONFIG>`) that CMake, a toolchain file, or the command
+  line set, instead of replacing them, so a package manager's flags for each
+  configuration reach the compiler. In vcpkg builds with MSVC, for example,
+  release objects now carry debug information (`/Z7`), and debug objects keep
+  theirs in the objects instead of in a PDB left in the build tree. Without such
+  flags, GCC and Clang builds are unchanged, and MSVC builds take CMake's
+  defaults: `/O2 /Ob2` instead of `/Ox` for `Release`, and `/Zi /Ob0 /Od /RTC1`
+  instead of `/Od /ZI /DDEBUG` for `Debug`. `RelWithDebInfo` still optimizes as
+  `Release` does.
+
 # [0.31.0] - 2026-12-07
 
 Part 2 encoding, and a choice of progression order in the transcoder. The
