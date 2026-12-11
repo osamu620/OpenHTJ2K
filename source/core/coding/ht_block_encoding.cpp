@@ -110,11 +110,14 @@ FORCE_INLINE void load_quad(const int32_t *sp0, const int32_t *sp1, uint32_t *v,
   v[1] = s1 & 0x7FFFFFFFU;
   v[2] = s2 & 0x7FFFFFFFU;
   v[3] = s3 & 0x7FFFFFFFU;
-  // An insignificant sample is stored as 0, so its bit length is 0 too.
-  E[0] = static_cast<int32_t>(32 - count_leading_zeros(v[0]));
-  E[1] = static_cast<int32_t>(32 - count_leading_zeros(v[1]));
-  E[2] = static_cast<int32_t>(32 - count_leading_zeros(v[2]));
-  E[3] = static_cast<int32_t>(32 - count_leading_zeros(v[3]));
+  // Bit lengths; an insignificant sample is stored as 0, so its bit length is 0 too.  As v < 2^31,
+  // the bit length of v is 31 - clz(2v + 1), whose argument is never 0.  32 - clz(v) needs a test
+  // for 0 where clz(0) is undefined (x86-64 without LZCNT), which compilers make a branch on the
+  // sample data.
+  E[0] = static_cast<int32_t>(31 - count_leading_zeros((v[0] << 1) | 1U));
+  E[1] = static_cast<int32_t>(31 - count_leading_zeros((v[1] << 1) | 1U));
+  E[2] = static_cast<int32_t>(31 - count_leading_zeros((v[2] << 1) | 1U));
+  E[3] = static_cast<int32_t>(31 - count_leading_zeros((v[3] << 1) | 1U));
   Emax = find_max(E[0], E[1], E[2], E[3]);
 }
 
@@ -315,11 +318,14 @@ int32_t htj2k_cleanup_encode(j2k_codeblock *const block, const uint8_t ROIshift)
                           | ((rho_old[q] & 0xa) << 7) | ((rho_old[q + 1] & 0x2) << 9);
       const int32_t Emax_line =
           find_max(E_old[2 * q - 1], E_old[2 * q], E_old[2 * q + 1], E_old[2 * q + 2]);
-      // gamma = (popcount(rho) > 1)
-      const int32_t kappa = (rho & (rho - 1)) ? std::max(Emax_line - 1, 1) : 1;
-      const int32_t U     = std::max(Emax_q, kappa);
-      const int32_t uq    = U - kappa;
-      const int32_t emb   = uq ? emb_pattern(E0, Emax_q) : 0;
+      // kappa = max(Emax_line - 1, 1) if gamma (popcount(rho) > 1), else 1; u_q = max(Emax, kappa)
+      // - kappa; no EMB pattern if u_q is 0.  Written without conditionals: GCC 12 and later
+      // compile those into branches on the sample data, which mispredict.
+      const int32_t gamma = -static_cast<int32_t>((rho & (rho - 1)) != 0);  // all ones or 0
+      const int32_t kappa = 1 + (std::max(Emax_line - 2, 0) & gamma);
+      const int32_t uq    = std::max(Emax_q - kappa, 0);
+      const int32_t U     = kappa + uq;
+      const int32_t emb   = emb_pattern(E0, Emax_q) & -static_cast<int32_t>(uq != 0);
       const uint32_t cv   = enc_CxtVLC_table1[emb + (rho << 4) + ctx];
       const int32_t embk  = static_cast<int32_t>(cv & 0xF);
       append_quad(sc.flat_v + 4 * q, sc.flat_m + 4 * q, v0, rho, U, embk, emb & embk);

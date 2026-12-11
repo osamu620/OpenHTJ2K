@@ -16,6 +16,22 @@
   through `invoke_line_based()` in 38.8 ms instead of 42.3 ms with 32 threads
   (in four tiles, 42.7 ms instead of 46.7 ms). Encoded output is
   byte-identical.
+- Encoder: portable x86-64 builds (`OPENHTJ2K_TARGET_CPU=generic`, as packaged
+  builds use) compiled with GCC 12 or later encode faster. These compilers
+  turned the HT block encoder's computation of each quad's kappa, u_q and EMB
+  pattern into branches on the sample data, which the processor mispredicts;
+  it is now written without conditionals. With one thread on a Ryzen 9 9950X,
+  a 3840 x 2160 8-bit RGB frame encodes losslessly through
+  `invoke_line_based_stream()` in 83.4 ms instead of 111.2 ms with GCC 13 and
+  in 81.9 ms instead of 99.4 ms with GCC 14, and in 115.5 ms instead of
+  142.3 ms with GCC 12 on a performance core of a Core i9-13900H. GCC 11 is
+  unchanged, and Clang 18 and 20 are up to 1.5% slower. With 8 or more threads
+  the thread that runs the DWT bounds the encode, which then gains about 1%.
+  The scalar encoder, which other architectures and `-DENABLE_SSE2=OFF` use,
+  gets the same change and finds the bit length of a sample without a test
+  for 0, which x86-64 without LZCNT needed: 122.3 ms instead of 136.8 ms with
+  GCC 13 and 143.3 ms instead of 159.8 ms with Clang 18. Encoded output is
+  byte-identical.
 
 ## Fixed
 - Transcoder: the CPF marker segment of an HTJ2K output, and the Rsiz restored
