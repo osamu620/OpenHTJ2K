@@ -133,6 +133,12 @@ FORCE_INLINE int32_t emb_pattern(const quad &qd) {
   return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(qd.E, qd.Emax_v)));
 }
 
+// The EMB pattern if Emax > kappa (u_q > 0), else 0, without a branch.
+FORCE_INLINE int32_t emb_pattern_above(const quad &qd, int32_t kappa) {
+  const __m128i above = _mm_cmpgt_epi32(qd.Emax_v, _mm_set1_epi32(kappa));
+  return _mm_movemask_ps(_mm_castsi128_ps(_mm_and_si128(_mm_cmpeq_epi32(qd.E, qd.Emax_v), above)));
+}
+
 // Lanes all ones where bit i of x (0..15) is set.
 alignas(16) const int32_t spread_table[16][4] = {
     {0, 0, 0, 0},   {-1, 0, 0, 0},   {0, -1, 0, 0},   {-1, -1, 0, 0},  {0, 0, -1, 0},  {-1, 0, -1, 0},
@@ -321,11 +327,15 @@ int32_t htj2k_cleanup_encode(j2k_codeblock *const block, const uint8_t ROIshift)
                           | ((rho_old[q] & 0xa) << 7) | ((rho_old[q + 1] & 0x2) << 9);
       const int32_t Emax_line =
           find_max(E_old[2 * q - 1], E_old[2 * q], E_old[2 * q + 1], E_old[2 * q + 2]);
-      // gamma = (popcount(rho) > 1)
-      const int32_t kappa = (rho & (rho - 1)) ? std::max(Emax_line - 1, 1) : 1;
-      const int32_t U     = std::max(q0.Emax, kappa);
-      const int32_t uq    = U - kappa;
-      const int32_t emb   = uq ? emb_pattern(q0) : 0;
+      // kappa = max(Emax_line - 1, 1) if gamma (popcount(rho) > 1), else 1; u_q = max(Emax, kappa)
+      // - kappa; no EMB pattern if u_q is 0.  Written without conditionals, as in the scalar
+      // encoder: GCC 12 and later compile those into branches on the sample data, which
+      // mispredict.
+      const int32_t gamma = -static_cast<int32_t>((rho & (rho - 1)) != 0);  // all ones or 0
+      const int32_t kappa = 1 + (std::max(Emax_line - 2, 0) & gamma);
+      const int32_t uq    = std::max(q0.Emax - kappa, 0);
+      const int32_t U     = kappa + uq;
+      const int32_t emb   = emb_pattern_above(q0, kappa);
       const uint32_t cv   = enc_CxtVLC_table1[emb + (rho << 4) + ctx];
       const int32_t embk  = static_cast<int32_t>(cv & 0xF);
       append_quad(sc.flat_v + 4 * q, sc.flat_m + 4 * q, q0, U, embk, emb & embk);
