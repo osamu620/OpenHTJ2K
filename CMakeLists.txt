@@ -105,7 +105,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_library(open_htj2k)
-target_sources(open_htj2k PRIVATE source/core/common/thread_count.cpp)
+target_sources(open_htj2k PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source/core/common/thread_count.cpp)
 add_subdirectory(source/core/codestream)
 add_subdirectory(source/core/coding)
 add_subdirectory(source/core/transform)
