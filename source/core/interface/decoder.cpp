@@ -57,6 +57,7 @@
 #include "coding_units.hpp"
 #include "stream_row_map.hpp"
 #include "ThreadPool.hpp"
+#include "thread_count.hpp"
 #ifdef _OPENMP
   #include <omp.h>
   #include "message_internal.hpp"
@@ -313,7 +314,7 @@ openhtj2k_decoder_impl::openhtj2k_decoder_impl(const char *filename, const uint8
     open_htj2k::detail::fail("%s is empty.", filename);
   }
 #ifdef OPENHTJ2K_THREAD
-  ThreadPool::instance(num_threads);
+  ThreadPool::instance(pool_thread_count(num_threads));
 #endif
   // Read the entire file into a temporary buffer for JPH detection.
   FILE *fp = fopen(filename, "rb");
@@ -353,7 +354,7 @@ openhtj2k_decoder_impl::openhtj2k_decoder_impl(const uint8_t *buf, const size_t 
   num_threads_   = num_threads;
   require_input(buf, length);
 #ifdef OPENHTJ2K_THREAD
-  ThreadPool::instance(num_threads);
+  ThreadPool::instance(pool_thread_count(num_threads));
 #endif
   // Detect JPH/JP2 and extract the embedded codestream if present.
   jph_info info;
@@ -380,7 +381,7 @@ void openhtj2k_decoder_impl::init(const uint8_t *buf, const size_t length, const
   is_codestream_set = false;
   require_input(buf, length);
 #ifdef OPENHTJ2K_THREAD
-  ThreadPool::instance(num_threads);
+  ThreadPool::instance(pool_thread_count(num_threads));
 #endif
   jph_info info;
   if (jph_parse_buffer(buf, length, info)) {
@@ -405,7 +406,7 @@ void openhtj2k_decoder_impl::init_borrow(uint8_t *buf, const size_t length, cons
   is_codestream_set = false;
   require_input(buf, length);
 #ifdef OPENHTJ2K_THREAD
-  ThreadPool::instance(num_threads);
+  ThreadPool::instance(pool_thread_count(num_threads));
 #endif
   // Zero-copy: lend the caller's buffer to the decoder.  The caller must
   // keep the data alive through parse() + invoke*().  16 bytes of readable

@@ -142,7 +142,8 @@ void print_help(char *cmd) {
   printf(
       "-num_threads Int\n"
       "  number of threads to use in encode or decode\n"
-      "  0, which is the default, indicates usage of all threads. At most 1024.\n");
+      "  0, which is the default, indicates usage of all threads. At most one per physical core\n"
+      "  (and at least 2) where the number of cores is known, and at most 1024.\n");
 }
 
 class element_siz_local {

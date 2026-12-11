@@ -36,6 +36,7 @@
 #include "coding_units.hpp"
 #include "jph.hpp"
 #include "ThreadPool.hpp"
+#include "thread_count.hpp"
 #if defined(OPENHTJ2K_TIFF_SUPPORT)
   #include <tiffio.h>
   #include "message_internal.hpp"
@@ -1474,7 +1475,7 @@ openhtj2k_encoder::openhtj2k_encoder(const char *fname, const std::vector<int32_
       MAKE_UNIQUE<openhtj2k_encoder_impl>(fname, input_buf, siz, cod, qcd, qfactor, isJPH, color_space);
   this->impl->set_single_thread(num_threads == 1);
 #ifdef OPENHTJ2K_THREAD
-  ThreadPool::instance(num_threads);
+  ThreadPool::instance(pool_thread_count(num_threads));
 #endif
 }
 

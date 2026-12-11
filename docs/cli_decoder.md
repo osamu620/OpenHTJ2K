@@ -36,7 +36,7 @@ bit depth. Samples of up to 16 bits can be written.
     avoiding nonsensical HONLY / VONLY outputs.
 - `-num_threads n`
   - Number of threads. `0` (default) uses the available hardware
-    threads, capped at 8.
+    threads, capped at 8 and at one per physical core.
 - `-iter n`
   - Repeat decoding `n` times (benchmarking). Output is written only once.
 - `-ycbcr bt601|bt709` *(experimental)*

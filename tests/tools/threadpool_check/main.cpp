@@ -36,6 +36,7 @@
 //     code-block tasks while it waits for them, so it never depends on a worker waking up (glibc
 //     before 2.41 can lose a condition-variable signal, sourceware bug 25847).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -46,6 +47,7 @@
 #include "ThreadPool.hpp"
 #include "decoder.hpp"
 #include "encoder.hpp"
+#include "thread_count.hpp"
 
 using open_htj2k::ThreadPool;
 
@@ -254,6 +256,20 @@ int main() {
                   static_cast<unsigned long long>(st.tasks));
       if (!ok) ++failures;
     }
+  }
+
+  // A decoder that asks for more threads than there are physical cores gets one per physical core
+  // (at least 2) where the number of cores is known, and MAX_THREADS where it is not.
+  {
+    const std::vector<uint8_t> j2c = encode_test_image();
+    open_htj2k::openhtj2k_decoder dec(j2c.data(), j2c.size(), 0, 100000);
+    const size_t cores = open_htj2k::physical_core_count();
+    const size_t want  = cores ? std::max<size_t>(cores, 2) : static_cast<size_t>(ThreadPool::MAX_THREADS);
+    const ThreadPool *pool = ThreadPool::get();
+    const size_t got       = pool ? pool->num_threads() : 0;
+    std::printf("%s decoder asking for 100000 threads: a pool of %zu (%zu physical cores)\n",
+                got == want ? "ok  " : "FAIL", got, cores);
+    if (got != want) ++failures;
   }
 
   // Every worker of the shared pool is held by a task that does not finish until released, as if
