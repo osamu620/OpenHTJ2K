@@ -123,9 +123,12 @@ The comments in `encoder.hpp` describe every field and setting.
 ## Threads
 
 The last constructor argument is the number of threads. 1 works on the
-calling thread only. 0 uses one thread per hardware thread, and `n` uses `n`.
-All decoders and encoders in a process share one worker pool. The first
-instance that needs it creates it with its own thread count.
+calling thread only. 0 uses one thread per hardware thread, and `n` uses `n`,
+but no more than one per physical core (and at least 2) where the number of
+cores the process may run on is known: the thread that calls `invoke*()` runs
+the DWT, and a worker on the other hardware thread of its core slows the whole
+encode or decode down. All decoders and encoders in a process share one worker
+pool. The first instance that needs it creates it with its own thread count.
 
 You can use several instances from several threads at once, but each instance
 from only one thread at a time.

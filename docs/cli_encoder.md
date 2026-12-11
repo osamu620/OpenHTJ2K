@@ -196,7 +196,8 @@ the container:
 ### Runtime
 
 - `-num_threads Int`
-  - Number of threads. `0` (default) uses all available hardware threads.
+  - Number of threads. `0` (default) uses all available hardware threads,
+    but no more than one per physical core.
 - `-iter n`
   - Repeat encoding `n` times (benchmarking) and report the mean
     elapsed time. The input image is read only once and the output is

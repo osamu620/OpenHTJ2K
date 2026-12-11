@@ -34,6 +34,22 @@
   sample without a test for 0, which x86-64 without LZCNT needed: 122.3 ms
   instead of 136.8 ms with GCC 13 and 143.3 ms instead of 159.8 ms with
   Clang 18. Encoded output is byte-identical.
+- Encoder and decoder: asked for all hardware threads (`num_threads` 0) or for
+  more threads than there are physical cores, the shared thread pool now has
+  one thread per physical core that the process may run on (but at least 2),
+  where that number is known: on Linux, macOS and Windows. The thread that
+  calls `invoke*()` runs the colour transform and the DWT, which bound a
+  multi-threaded encode or decode, and a pool thread on the other hardware
+  thread of its core slowed it down. With all hardware threads, a 3840 x 2160
+  8-bit RGB frame encodes losslessly through `invoke_line_based_stream()` in
+  23.1 ms instead of 25.8 ms on a Ryzen 9 9950X (16 cores, 32 hardware
+  threads) and in 38.1 ms instead of 43.3 ms on a Core i9-13900H (14 cores,
+  20 hardware threads), and decodes in 24.2 ms instead of 26.5 ms and in
+  40.7 ms instead of 43.7 ms. Encodes through `invoke_line_based()` are 0-9%
+  faster. A codestream of 40 tiles, whose tiles decode in parallel, decodes 5%
+  faster on the Ryzen 9 9950X and about 4% slower on the Core i9-13900H. The
+  transcoder still uses the number of threads it is given: its code-block loop
+  gains from both hardware threads of a core. Output is unchanged.
 
 ## Fixed
 - Transcoder: the CPF marker segment of an HTJ2K output, and the Rsiz restored

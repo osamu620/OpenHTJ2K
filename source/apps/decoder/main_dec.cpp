@@ -560,7 +560,7 @@ void print_help(char *cmd) {
   printf("-o: Output file. Supported formats are PPM, PGM, PGX and RAW.\n");
   printf("-reduce n: Number of DWT resolution reduction.\n");
   printf("-iter n: Repeat decoding n times (for benchmarking). Output is written once.\n");
-  printf("-num_threads n: Number of threads (0 = auto, capped at 8).\n");
+  printf("-num_threads n: Number of threads (0 = auto, capped at 8; at most one per physical core).\n");
   printf("-ycbcr bt601|bt709: [EXPERIMENTAL] Convert YCbCr to RGB (PPM output only).\n");
 }
 
