@@ -63,6 +63,13 @@
   gains from both hardware threads of a core. Output is unchanged.
 
 ## Fixed
+- Transcoder: a PRF number past 64 bits was read modulo 2^64, so the CPF of
+  the HTJ2K output declared another profile (Pprf `f006 ffff ffff ffff`,
+  2^64 + 5, gave CPF 6, Rsiz 5 on the way back). It now reads as past 64 bits:
+  the CPF holds a value past 64 bits, which goes back to Part 1 as no profile,
+  and `-order` refuses it as "a PRF profile past 64 bits" (or names it so in
+  the `-drop_profile` warning). Table A.55 assigns no such number, so only
+  crafted input is affected.
 - Transcoder: the CPF marker segment of an HTJ2K output, and the Rsiz restored
   from it on the way back to Part 1, now follow ISO/IEC 15444-15 A.6: CPFnum is
   bits 0-11 of the Part 1 Rsiz, or the number of the profile in its PRF marker

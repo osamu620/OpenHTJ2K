@@ -151,7 +151,8 @@ struct transcode_options {
   transcode_progression progression = transcode_progression::input;
   bool drop_profile                 = false;  // change the order of an input that declares a profile
   // optional: receives the profile that drop_profile dropped, or 0 if none was: the number of a PRF
-  // marker segment's profile (4096 or above) if the input has one, else Rsiz bits 0-13
+  // marker segment's profile (4096 or above; UINT64_MAX past 64 bits) if the input has one, else Rsiz
+  // bits 0-13
   uint64_t *dropped_profile = nullptr;
 };
 
