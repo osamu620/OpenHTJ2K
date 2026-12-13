@@ -1,5 +1,16 @@
 # [Unreleased]
 
+## Added
+- Transcoder: a profile in a PRF marker segment is now kept on a round trip.
+  Part 1 to HTJ2K already recorded it in the CPF marker segment; HTJ2K to
+  Part 1 now writes it back from a CPF of 4096 or more as a PRF marker segment,
+  with Rsiz 0x0FFF (ISO/IEC 15444-1 A.5.3), or with the input's Part 2 Rsiz,
+  where it restored no profile (Rsiz 0, or the Part 2 Rsiz alone).
+  `-drop_profile` removes it, and `-order` still refuses it without
+  `-drop_profile`. An HTJ2K output still has no PRF, as its Rsiz declares no
+  profile. The output is unchanged for every other input, the conformance
+  streams among them.
+
 ## Performance
 - Encoder: encodes with many threads are faster. The streaming encoder
   (`invoke_line_based_stream()`, which `open_htj2k_enc` uses) handed its

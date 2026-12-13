@@ -130,7 +130,7 @@ code-blocks were coded exactly or cut.
 | TLM | | written again (for more than one tile) |
 | POC | read in its order | not written; packets are in the COD's progression order |
 | PPM | packet headers read from it | not written; packet headers are inline |
-| PRF | read | not written: the output declares no PRF profile (see [Progression order](#progression-order)) |
+| PRF | read | not written in an HTJ2K output, whose CPF holds the profile; written in a Part 1 output from the CPF of an HTJ2K input (CPFnum 4096 or more), not when `-drop_profile` changed the order (see [Progression order](#progression-order)) |
 | CPF | | written, for a transcode back: the profile of the input plus one, as ISO/IEC 15444-15 A.6 defines it: Rsiz bits 0-11, or the number of the profile in its PRF marker segment; 1 (no profile) when `-drop_profile` changed the order. Not written for a Part 2 input without a PRF marker segment (its Rsiz holds no profile, and its Rsiz bits are kept in the output's own Rsiz), nor when `-drop_profile` changed the order of a Part 2 input |
 | PLM | | not written |
 
@@ -282,9 +282,15 @@ HTJ2K output (CPFnum = PRFnum), when the input's Rsiz allows a PRF (bits 0-11
 A PRF marker segment (ISO/IEC 15444-1:2019 and later) declares a profile
 numbered 4096 or above, next to Rsiz. No such profile is Profile 0 or 1, so an
 input with a PRF is refused, and with `-drop_profile` the warning names the PRF
-profile. The transcoder does not write PRF in any case, with or without
-`-order`: its output declares no PRF profile, so the profile is not kept on a
-round trip as an Rsiz profile is.
+profile. The profile is kept on a round trip, as an Rsiz profile is: an HTJ2K
+output records it in its CPF and has no PRF (its Rsiz declares no profile
+either), and a Part 1 output made from that CPF gets the PRF marker segment
+again, with Rsiz 4095 (ISO/IEC 15444-1 A.5.3 allows a PRF in a Part 1
+codestream only with that Rsiz) or with its Part 2 Rsiz. A PRF where A.5.3
+allows none (a Part 1 Rsiz other than 4095) is not carried, and the PRF of an
+HTJ2K input declares a profile of that codestream, not of its Part 1
+codestream, so it is not kept either; both are still refused by `-order`.
+With `-drop_profile` the output has no PRF.
 
 Profile 0 and Profile 1 (Rsiz 1 and 2) are general-purpose restrictions from
 ISO/IEC 15444-1 Amendment 1, now its Table A.45 (A.10; Rec. ITU-T T.800 has
@@ -349,9 +355,11 @@ decoder reconstructs the same image from the output as from the input.
   Rsiz (bit 15), which holds no profile, its profile comes from the input's CPF
   marker segment, read from all of its words as ISO/IEC 15444-15 A.6 defines
   it: CPFnum, the value less one, is the profile of the corresponding Part 1
-  codestream (Rsiz bits 0-11). A CPFnum of 4095 or more is a profile given in a
-  PRF marker segment, which the transcoder does not yet write back, so the
-  output then declares no profile in its Rsiz. A CPF whose value is 0 is not
+  codestream (Rsiz bits 0-11). A CPFnum of 4096 or more is a profile given in a
+  PRF marker segment, which is written again: the output gets Rsiz 4095 and a
+  PRF marker segment with that number, or, for a Part 2 Rsiz, the Rsiz as it is
+  and the PRF (unless the CPF is that Rsiz, as the transcoder wrote it up to
+  0.31.0). A CPFnum of 4095 declares no profile. A CPF whose value is 0 is not
   read: the Rsiz is kept. The CAP and CPF marker segments are not written. The
   other marker segments are handled as in the other direction (POC and PPM are
   not written, PLT and TLM are written again).
