@@ -313,19 +313,26 @@ if(TARGET open_htj2k_transcode)
   tc_order_header(order_header_prf_default ${_tc_data}/prf_part1.j2k "" "ff5900040001" "ff5600040001")
   # The writer's steps.  order_steps.j2k (123 bytes, from a review of this feature) is one 8-bit
   # component, 65280 x 65280 with 255 x 255 sub-sampling, one tile, 8 levels, 1 x 1 precincts at
-  # resolution 0 and empty packets, in LRCP.  Its precincts all start at the tile's origin, the
-  # one coordinate the position-driven orders examine: with the step of 2^0 of the smallest
-  # precinct, without the sub-sampling and the levels below resolution 0, they examined
-  # 65280 x 65280 coordinates and refused the file.  order_steps_2c.j2k (2249 bytes) adds a
-  # second component sub-sampled by 254 x 254, with 8 x 8 precincts at resolution 8 in both:
-  # precincts start at multiples of 2040 and of 2032, whose common divisor 8 leaves 8160 x 8160
-  # coordinates to examine, more steps than the decoder's budget allows.  Those orders are
-  # refused at once, as the decoder refuses the same file in them.
+  # resolution 0 and empty packets, in LRCP.  order_steps_2c.j2k (2249 bytes) adds a second
+  # component sub-sampled by 254 x 254, with 8 x 8 precincts at resolution 8 in both.  The
+  # position-driven orders went over coordinates of the tile, every one at first (and refused
+  # both files), then those a step apart that all precincts start at (8 for order_steps_2c,
+  # 8160 x 8160 coordinates, still refused); they now go over the list of the precincts, and
+  # both files transcode in each.  order_steps_layers.j2k (572 bytes) has 128 components
+  # sub-sampled by 2 x 1 in tiles of one column from x = 1, so that its first tile has no sample,
+  # with 32 levels and 65535 layers, in RPCL: its first tile is read in a pass over its
+  # components and resolutions, which LRCP and RLCP with -layers keep would make once for each
+  # layer.  Those are refused at once, as the decoder refuses the same file in them.
   foreach(_o RPCL PCRL CPRL)
     tc_add(order_steps_${_o} INPUT ${_tc_data}/order_steps.j2k TRANS_ARGS "-order@@${_o}")
-    tc_add(order_steps_2c_${_o} INPUT ${_tc_data}/order_steps_2c.j2k MODE reject TRANS_ARGS "-order@@${_o}"
-           PATTERN "packets in ${_o} would take more than [0-9]+ steps to write")
+    tc_add(order_steps_2c_${_o} INPUT ${_tc_data}/order_steps_2c.j2k TRANS_ARGS "-order@@${_o}")
     set_tests_properties(tc_order_steps_${_o} tc_order_steps_2c_${_o} PROPERTIES TIMEOUT 60)
+  endforeach()
+  foreach(_o LRCP RLCP)
+    tc_add(order_steps_layers_${_o} INPUT ${_tc_data}/order_steps_layers.j2k MODE reject
+           TRANS_ARGS "-order@@${_o}@@-layers@@keep"
+           PATTERN "packets in ${_o} would take more than [0-9]+ steps to write")
+    set_tests_properties(tc_order_steps_layers_${_o} PROPERTIES TIMEOUT 60)
   endforeach()
   tc_add(order_steps_rlcp INPUT ${_tc_data}/order_steps.j2k TRANS_ARGS "-order@@RLCP")
   tc_add(order_steps_2c_rlcp INPUT ${_tc_data}/order_steps_2c.j2k TRANS_ARGS "-order@@RLCP")

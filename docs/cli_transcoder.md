@@ -227,13 +227,13 @@ The transcoder writes every packet again, in the order of the output's COD.
 tile-part header. The packets are the same, in another order, so the output
 decodes to the same image in every order, and to the same image at each
 reduced resolution. PLT and the SOP sequence numbers follow the new order.
-Writing the packets in another order takes other loops than reading them: the
-position-driven orders (RPCL, PCRL, CPRL) go over every precinct position, and
-a small header can make those positions many even when the input's own order
-is cheap to read. So the steps of each output tile's progression are counted,
-as the decoder counts the input's, against the same budget (the larger of 2^26
-and 64 per codestream byte), and the transcode is refused before a packet is
-written once they pass it.
+Writing the packets in another order takes other loops than reading them: LRCP
+and RLCP go over every resolution of every component once for each layer, also
+where a tile-component has no samples, and a small header can make those many
+even when the input's own order is cheap to read. So the steps of each output
+tile's progression are counted, as the decoder counts the input's, against the
+same budget (the larger of 2^26 and 64 per codestream byte), and the transcode
+is refused before a packet is written once they pass it.
 
 As without `-order`, POC marker segments are not written, and each tile is
 one tile-part. In a JP2 or JPH file only the codestream changes: the other

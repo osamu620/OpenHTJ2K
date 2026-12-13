@@ -27,6 +27,7 @@
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1385,35 +1386,6 @@ static void enc_overlap_dispatch(fdwt_level_sink_ctx *c, int32_t br) {
 }
 
 // ceil_div_pow2(a, n), ceil(a / 2^n) for any n, is in utils.hpp.
-
-// Whether the position-driven progressions (RPCL, PCRL, CPRL, PRCL) visit a precinct of a
-// resolution at reference-grid coordinate p (B.12.1.3 to B.12.1.5): p is a multiple of
-// sub * 2^(log2PP + depth), with sub the component's sub-sampling factor, log2PP the
-// resolution's precinct size and depth its number of decomposition levels below the
-// image, or p is the tile's first coordinate p0 and the resolution's first coordinate r0
-// is not on a precinct boundary.  log2PP + depth reaches 47 with 32 DWT levels, and with
-// maximal precincts (log2PP = 15) the multiple passes 32 bits from 16 levels on, so it is
-// formed in 64 bits.
-static inline bool is_precinct_start(uint32_t p, uint32_t p0, uint32_t sub, uint32_t log2PP, uint32_t depth,
-                                     uint32_t r0) {
-  if (p % (uint64_t{sub} << (log2PP + depth)) == 0) return true;
-  return p == p0 && (r0 & ((1U << log2PP) - 1U)) != 0;
-}
-
-// Appends the coordinates those progressions examine along one axis of the tile [p0, p1):
-// p0, then each multiple of step after it, with step from find_gcd_of_precinct_size().
-// The multiples are counted from p0, not from 0: a tile far from the origin of the
-// reference grid (an image origin near 2^31 with 1 x 1 precincts) took 2^31 steps per tile.
-static void precinct_positions(std::vector<uint32_t> &out, uint32_t p0, uint32_t p1, uint64_t step) {
-  out.push_back(p0);
-  for (uint64_t p = (p0 / step + 1) * step; p < p1; p += step) out.push_back(static_cast<uint32_t>(p));
-}
-
-// How many coordinates precinct_positions() appends.
-static uint64_t precinct_position_count(uint32_t p0, uint32_t p1, uint64_t step) {
-  const uint64_t first = (p0 / step + 1) * step;
-  return 1 + ((first < p1) ? (p1 - 1 - first) / step + 1 : 0);
-}
 
 // ceil((p - o * 2^(nb - 1)) / 2^nb), a coordinate of a subband at level nb >= 1 with
 // orientation offset o (B-15).  As above, nb reaches 32.
@@ -4937,8 +4909,8 @@ bool j2k_tile::decode_inline() const {
 // create_tile_buf() counts a change as one step if it covers no component or resolution,
 // and otherwise at least its components times its resolutions (plus one), with the
 // resolutions limited to those of the component that has the most: that many once, and once
-// more for each layer (LRCP, RLCP) or each precinct position (at least one).  Every such tile
-// takes at least those steps of the main-header changes.  A tile with its own coding style
+// more for each layer (LRCP, RLCP).  Every such tile takes at least those steps of the
+// main-header changes.  A tile with its own coding style
 // or changes is not counted.
 void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::vector<j2k_tile> &tiles) {
   const POC_marker *poc = main_header.POC.get();
@@ -4971,7 +4943,7 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
       tile_steps = sat_add(tile_steps, 1);
     } else {
       const uint64_t grid = static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
-      tile_steps = sat_add(tile_steps, sat_mul(grid, uint64_t{1} + ((poc->Ppoc[i] < 2) ? LYE : 1U)));
+      tile_steps = sat_add(tile_steps, sat_mul(grid, uint64_t{1} + ((poc->Ppoc[i] < 2) ? LYE : 0U)));
     }
     if (sat_mul(tile_steps, num_tiles) > max_steps) {
       open_htj2k::detail::fail(
@@ -4985,7 +4957,7 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
 
 // The writers (write_packets_direct_impl(), get_packet_lengths()) go through one progression
 // change over every layer, resolution and component of the tile, in progression_order: its steps,
-// counted as create_tile_buf() counts a change's, are those loops (the precinct positions of the
+// counted as create_tile_buf() counts a change's, are those loops (the list of precincts of the
 // position-driven orders included) and the packets they write.
 void j2k_tile::check_write_progression_steps(j2k_main_header &main_header) {
   uint8_t max_c_NL       = 0;
@@ -4997,13 +4969,9 @@ void j2k_tile::check_write_progression_steps(j2k_main_header &main_header) {
       box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
     }
   }
-  precinct_step gPP;
-  this->find_gcd_of_precinct_size(main_header, gPP);
-  const uint64_t positions      = sat_mul(precinct_position_count(this->pos0.x, this->pos1.x, gPP.x),
-                                          precinct_position_count(this->pos0.y, this->pos1.y, gPP.y));
   const uint64_t grid           = static_cast<uint64_t>(num_components) * (max_c_NL + 2U);
   const uint64_t steps          = sat_add(sat_add(grid, sat_mul(numlayers, box_precincts)),
-                                          sat_mul((progression_order < 2) ? numlayers : positions, grid));
+                                 (progression_order < 2) ? sat_mul(numlayers, grid) : box_precincts);
   main_header.progression_steps = sat_add(main_header.progression_steps, steps);
   const uint64_t max_steps      = max_progression_steps(main_header);
   if (main_header.progression_steps > max_steps) {
@@ -5200,7 +5168,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
   // After the first frame, the progression order never changes, so we
   // cache the (component, resolution, precinct) traversal order and replay
   // it directly — skipping the progression-order switch, the 4D
-  // is_packet_read vector, and all per-frame p_x/p_y/x_examin/y_examin
+  // is_packet_read vector, and the per-frame list of precincts
   // heap allocations.
   if (crp_cached_) {
     // Fast path: replay the cached traversal order.
@@ -5235,10 +5203,9 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
         porder_info.REpoc[0] = std::min(porder_info.REpoc[0], needed);
       }
     }
-    uint8_t PO, RS, RE, r, local_RE;
+    uint8_t PO, RS, RE, r;
     uint16_t LYE, CS, CE, c, l;
     uint32_t p;
-    bool x_cond, y_cond;
     // One "read" flag per packet of the tile: packet (l, r, c, p) has flag
     // l * tile_precincts + prc_base[c * (max_c_NL + 1) + r] + p.  Sized by the packet
     // count, which the budget check above bounds (a 4-D array with every resolution
@@ -5261,26 +5228,17 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
     j2k_precinct *cp   = nullptr;
     cached_crp_.clear();
     cached_crp_.reserve(num_packets);
-    // Precinct counters of the position-driven progressions, per component and resolution;
-    // each progression change resets the ones it uses.
-    std::vector<std::vector<uint32_t>> p_x(static_cast<uint32_t>(num_components),
-                                           std::vector<uint32_t>(static_cast<uint32_t>(max_c_NL + 1), 0));
-    std::vector<std::vector<uint32_t>> p_y(static_cast<uint32_t>(num_components),
-                                           std::vector<uint32_t>(static_cast<uint32_t>(max_c_NL + 1), 0));
+    // The precincts of a position-driven progression change, in its order.
+    std::vector<precinct_visit> visits;
     // The steps of the progressions below, which header values alone can make huge (thousands
-    // of progression changes, each over every packet of every tile, or positions on a grid of
-    // 2 x 2 precincts): a codestream may take at most the larger of kMinProgressionSteps and
-    // kProgressionStepsPerByte per codestream byte, which the steps of a codestream's own
-    // packets stay far below.  The loops go over the layers, resolutions and components of a
-    // change, and in the position-driven orders over the precinct positions, whether or not a
-    // component has the resolution and the resolution has precincts: the steps are those
-    // loops, and the packets they read.
+    // of progression changes, each over every packet of every tile): a codestream may take at
+    // most the larger of kMinProgressionSteps and kProgressionStepsPerByte per codestream byte,
+    // which the steps of a codestream's own packets stay far below.  The loops go over the
+    // layers, resolutions and components of a change, whether or not a component has the
+    // resolution and the resolution has precincts, and the position-driven orders over the list
+    // of the change's precincts (precincts_in_position_order()): the steps are those loops, and
+    // the packets they read.
     const uint64_t max_steps = max_progression_steps(main_header);
-    // The precinct positions of the position-driven orders, the same for every change.
-    precinct_step gPP;
-    this->find_gcd_of_precinct_size(main_header, gPP);
-    const uint64_t positions = sat_mul(precinct_position_count(pos0.x, this->pos1.x, gPP.x),
-                                       precinct_position_count(pos0.y, this->pos1.y, gPP.y));
     for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
       RS  = porder_info.RSpoc[i];
       CS  = porder_info.CSpoc[i];
@@ -5300,15 +5258,14 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
             for (r = RS; r < re; r++) {
               const j2k_resolution *res = this->tcomp[c].access_resolution(r);
               box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
-              p_x[c][r] = p_y[c][r] = 0;
             }
           }
           // Components times resolutions (and one more, for the component loops of their own),
-          // which the loops go over for each layer (LRCP, RLCP) or each precinct position, and
-          // the layers of each precinct.
+          // which the loops go over once, and again for each layer (LRCP, RLCP); the list of the
+          // precincts (RPCL, PCRL, CPRL, PRCL); and the layers of each precinct.
           const uint64_t grid = static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
           steps               = sat_add(sat_add(grid, sat_mul(LYE, box_precincts)),
-                                        sat_mul((PO < 2) ? LYE : positions, grid));
+                          (PO < 2) ? sat_mul(LYE, grid) : box_precincts);
         }
         main_header.progression_steps = sat_add(main_header.progression_steps, steps);
         if (main_header.progression_steps > max_steps) {
@@ -5320,11 +5277,6 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
       }
       // (An order number past 5 is refused below even so.)
       if (empty_change && PO <= 5) continue;
-
-      precinct_step PP;
-      element_siz cPP, csub;
-      std::vector<uint32_t> x_examin;
-      std::vector<uint32_t> y_examin;
 
       switch (PO) {
         case 0:  // LRCP
@@ -5390,236 +5342,34 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
           }
           break;
         case 2:  // RPCL
-          PP = gPP;
-          precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-          precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-          for (r = RS; r < RE; r++) {
-            for (uint32_t y : y_examin) {
-              for (uint32_t x : x_examin) {
-                for (c = CS; c < CE; c++) {
-                  c_NL = this->tcomp[c].NL;
-                  if (r <= c_NL) {
-                    cPP = this->tcomp[c].get_precinct_size(r);
-                    cr  = this->tcomp[c].access_resolution(r);
-                    if (!cr->is_empty) {
-                      element_siz tr0 = cr->get_pos0();
-                      x_cond          = false;
-                      y_cond          = false;
-                      main_header.SIZ->get_subsampling_factor(csub, c);
-                      {
-                        const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                        const uint8_t hd =
-                            cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                        const uint8_t vd =
-                            cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                        x_cond = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                        y_cond = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                      }
-                      if (x_cond && y_cond) {
-                        p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                        cp = cr->access_precinct(p);
-                        for (l = 0; l < LYE; l++) {
-                          if (!packet_read_flag(l, r, c, p)) {
-                            cached_crp_.push_back({p, c, l, r});
-                            {
-                              const uint64_t _pk_off =
-                                  packet_observer_ ? tile_buf->get_total_position() : 0u;
-                              this->read_packet(
-                                  cp, cr, c, l,
-                                  precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
-                              if (packet_observer_) {
-                                packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
-                                                 tile_buf->get_total_position() - _pk_off);
-                              }
-                            }
-                            packet_read_flag(l, r, c, p) = true;
-                          }
-                        }
-                        p_x[c][r] += 1;
-                        if (p_x[c][r] == cr->npw) {
-                          p_x[c][r] = 0;
-                          p_y[c][r] += 1;
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-          break;
         case 3:  // PCRL
-          PP = gPP;
-          precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-          precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-          for (uint32_t y : y_examin) {
-            for (uint32_t x : x_examin) {
-              for (c = CS; c < CE; c++) {
-                c_NL     = this->tcomp[c].NL;
-                local_RE = ((c_NL + 1) < RE) ? static_cast<uint8_t>(c_NL + 1U) : RE;
-                for (r = RS; r < local_RE; r++) {
-                  cPP = this->tcomp[c].get_precinct_size(r);
-                  cr  = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    element_siz tr0 = cr->get_pos0();
-                    x_cond          = false;
-                    y_cond          = false;
-                    main_header.SIZ->get_subsampling_factor(csub, c);
-                    {
-                      const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                      const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                      y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                    }
-                    if (x_cond && y_cond) {
-                      p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                      cp = cr->access_precinct(p);
-                      for (l = 0; l < LYE; l++) {
-                        if (!packet_read_flag(l, r, c, p)) {
-                          cached_crp_.push_back({p, c, l, r});
-                          {
-                            const uint64_t _pk_off = packet_observer_ ? tile_buf->get_total_position() : 0u;
-                            this->read_packet(
-                                cp, cr, c, l,
-                                precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
-                            if (packet_observer_) {
-                              packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
-                                               tile_buf->get_total_position() - _pk_off);
-                            }
-                          }
-                          packet_read_flag(l, r, c, p) = true;
-                        }
-                      }
-                      p_x[c][r] += 1;
-                      if (p_x[c][r] == cr->npw) {
-                        p_x[c][r] = 0;
-                        p_y[c][r] += 1;
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-          break;
         case 4:  // CPRL
-          PP = gPP;
-          precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-          precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-          for (c = CS; c < CE; c++) {
-            c_NL     = this->tcomp[c].NL;
-            local_RE = ((c_NL + 1) < RE) ? static_cast<uint8_t>(c_NL + 1U) : RE;
-            for (uint32_t y : y_examin) {
-              for (uint32_t x : x_examin) {
-                for (r = RS; r < local_RE; r++) {
-                  cPP = this->tcomp[c].get_precinct_size(r);
-                  cr  = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    element_siz tr0 = cr->get_pos0();
-                    x_cond          = false;
-                    y_cond          = false;
-                    main_header.SIZ->get_subsampling_factor(csub, c);
-                    {
-                      const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                      const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                      y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                    }
-                    if (x_cond && y_cond) {
-                      p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                      cp = cr->access_precinct(p);
-                      for (l = 0; l < LYE; l++) {
-                        if (!packet_read_flag(l, r, c, p)) {
-                          cached_crp_.push_back({p, c, l, r});
-                          {
-                            const uint64_t _pk_off = packet_observer_ ? tile_buf->get_total_position() : 0u;
-                            this->read_packet(
-                                cp, cr, c, l,
-                                precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
-                            if (packet_observer_) {
-                              packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
-                                               tile_buf->get_total_position() - _pk_off);
-                            }
-                          }
-                          packet_read_flag(l, r, c, p) = true;
-                        }
-                      }
-                      p_x[c][r] += 1;
-                      if (p_x[c][r] == cr->npw) {
-                        p_x[c][r] = 0;
-                        p_y[c][r] += 1;
-                      }
-                    }
+        case 5:  // PRCL (ISO/IEC 15444-2, I.2.6)
+          // The precincts the progression finds, in its order (precincts_in_position_order()).
+          this->precincts_in_position_order(main_header, PO, RS, RE, CS, CE, visits);
+          for (const precinct_visit &v : visits) {
+            c  = v.c;
+            r  = v.r;
+            p  = v.p;
+            cr = this->tcomp[c].access_resolution(r);
+            cp = cr->access_precinct(p);
+            for (l = 0; l < LYE; l++) {
+              if (!packet_read_flag(l, r, c, p)) {
+                cached_crp_.push_back({p, c, l, r});
+                {
+                  const uint64_t _pk_off = packet_observer_ ? tile_buf->get_total_position() : 0u;
+                  this->read_packet(cp, cr, c, l,
+                                    precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
+                  if (packet_observer_) {
+                    packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
+                                     tile_buf->get_total_position() - _pk_off);
                   }
                 }
+                packet_read_flag(l, r, c, p) = true;
               }
             }
           }
           break;
-        case 5:  // PRCL (ISO/IEC 15444-2, I.2.6): position-resolution level-component-layer.
-                 // Identical body to RPCL (case 2), but the resolution loop is nested inside
-                 // the spatial (y, x) loops instead of outermost.
-          PP = gPP;
-          precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-          precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-          for (uint32_t y : y_examin) {
-            for (uint32_t x : x_examin) {
-              for (r = RS; r < RE; r++) {
-                for (c = CS; c < CE; c++) {
-                  c_NL = this->tcomp[c].NL;
-                  if (r <= c_NL) {
-                    cPP = this->tcomp[c].get_precinct_size(r);
-                    cr  = this->tcomp[c].access_resolution(r);
-                    if (!cr->is_empty) {
-                      element_siz tr0 = cr->get_pos0();
-                      x_cond          = false;
-                      y_cond          = false;
-                      main_header.SIZ->get_subsampling_factor(csub, c);
-                      {
-                        const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                        const uint8_t hd =
-                            cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                        const uint8_t vd =
-                            cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                        x_cond = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                        y_cond = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                      }
-                      if (x_cond && y_cond) {
-                        p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                        cp = cr->access_precinct(p);
-                        for (l = 0; l < LYE; l++) {
-                          if (!packet_read_flag(l, r, c, p)) {
-                            cached_crp_.push_back({p, c, l, r});
-                            {
-                              const uint64_t _pk_off =
-                                  packet_observer_ ? tile_buf->get_total_position() : 0u;
-                              this->read_packet(
-                                  cp, cr, c, l,
-                                  precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
-                              if (packet_observer_) {
-                                packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
-                                                 tile_buf->get_total_position() - _pk_off);
-                              }
-                            }
-                            packet_read_flag(l, r, c, p) = true;
-                          }
-                        }
-                        p_x[c][r] += 1;
-                        if (p_x[c][r] == cr->npw) {
-                          p_x[c][r] = 0;
-                          p_y[c][r] += 1;
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-          break;
-
         default:
           open_htj2k::detail::fail(
               "Progression order number shall be in the range from 0 "
@@ -5771,10 +5521,9 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
   // need to construct a POC marker from progression order value in COD marker
   porder_info.add(0, 0, this->numlayers, static_cast<uint8_t>(max_c_NL + 1), this->num_components,
                   this->progression_order);
-  uint8_t PO, RS, RE, r, local_RE;
+  uint8_t PO, RS, RE, r;
   uint16_t LYE, CS, CE, c, l;
   uint32_t p;
-  bool x_cond, y_cond;
   std::vector<std::vector<std::vector<std::vector<bool>>>> is_packet_created(
       numlayers, std::vector<std::vector<std::vector<bool>>>(
                      max_c_NL + 1U, std::vector<std::vector<bool>>(
@@ -5783,6 +5532,7 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
   j2k_resolution *cr  = nullptr;
   j2k_precinct *cp    = nullptr;
   size_t packet_count = 0;
+  std::vector<precinct_visit> visits;  // the precincts of a position-driven order, in its order
   for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
     RS  = porder_info.RSpoc[i];
     CS  = porder_info.CSpoc[i];
@@ -5790,16 +5540,6 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
     RE  = porder_info.REpoc[i];
     CE  = std::min(porder_info.CEpoc[i], num_components);
     PO  = porder_info.Ppoc[i];
-    std::vector<std::vector<uint32_t>> p_x(static_cast<uint32_t>(num_components),
-                                           std::vector<uint32_t>(static_cast<uint32_t>(max_c_NL + 1), 0));
-    std::vector<std::vector<uint32_t>> p_y(static_cast<uint32_t>(num_components),
-                                           std::vector<uint32_t>(static_cast<uint32_t>(max_c_NL + 1), 0));
-
-    precinct_step PP;
-    element_siz cPP, csub;
-    std::vector<uint32_t> x_examin;
-    std::vector<uint32_t> y_examin;
-
     switch (PO) {
       case 0:  // LRCP
         for (l = 0; l < LYE; l++) {
@@ -5844,184 +5584,21 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
         }
         break;
       case 2:  // RPCL
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (r = RS; r < RE; r++) {
-          for (uint32_t y : y_examin) {
-            for (uint32_t x : x_examin) {
-              for (c = CS; c < CE; c++) {
-                c_NL = this->tcomp[c].NL;
-                if (r <= c_NL) {
-                  cPP = this->tcomp[c].get_precinct_size(r);
-                  cr  = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    element_siz tr0 = cr->get_pos0();
-                    x_cond          = false;
-                    y_cond          = false;
-                    main_header.SIZ->get_subsampling_factor(csub, c);
-                    {
-                      const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                      const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                      y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                    }
-                    if (x_cond && y_cond) {
-                      p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                      cp = cr->access_precinct(p);
-                      for (l = 0; l < LYE; l++) {
-                        if (!is_packet_created[l][r][c][p]) {
-                          this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
-                          is_packet_created[l][r][c][p] = true;
-                        }
-                      }
-                      p_x[c][r] += 1;
-                      if (p_x[c][r] == cr->npw) {
-                        p_x[c][r] = 0;
-                        p_y[c][r] += 1;
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
       case 3:  // PCRL
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (uint32_t y : y_examin) {
-          for (uint32_t x : x_examin) {
-            for (c = CS; c < CE; c++) {
-              c_NL     = this->tcomp[c].NL;
-              local_RE = ((c_NL + 1) < RE) ? static_cast<uint8_t>(c_NL + 1U) : RE;
-              for (r = RS; r < local_RE; r++) {
-                cPP = this->tcomp[c].get_precinct_size(r);
-                cr  = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  element_siz tr0 = cr->get_pos0();
-                  x_cond          = false;
-                  y_cond          = false;
-                  main_header.SIZ->get_subsampling_factor(csub, c);
-                  {
-                    const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                    const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                    y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                  }
-                  if (x_cond && y_cond) {
-                    p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                    cp = cr->access_precinct(p);
-                    for (l = 0; l < LYE; l++) {
-                      if (!is_packet_created[l][r][c][p]) {
-                        this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
-                        is_packet_created[l][r][c][p] = true;
-                      }
-                    }
-                    p_x[c][r] += 1;
-                    if (p_x[c][r] == cr->npw) {
-                      p_x[c][r] = 0;
-                      p_y[c][r] += 1;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
       case 4:  // CPRL
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (c = CS; c < CE; c++) {
-          c_NL     = this->tcomp[c].NL;
-          local_RE = ((c_NL + 1) < RE) ? static_cast<uint8_t>(c_NL + 1U) : RE;
-          for (uint32_t y : y_examin) {
-            for (uint32_t x : x_examin) {
-              for (r = RS; r < local_RE; r++) {
-                cPP = this->tcomp[c].get_precinct_size(r);
-                cr  = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  element_siz tr0 = cr->get_pos0();
-                  x_cond          = false;
-                  y_cond          = false;
-                  main_header.SIZ->get_subsampling_factor(csub, c);
-                  {
-                    const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                    const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                    y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                  }
-                  if (x_cond && y_cond) {
-                    p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                    cp = cr->access_precinct(p);
-                    for (l = 0; l < LYE; l++) {
-                      if (!is_packet_created[l][r][c][p]) {
-                        this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
-                        is_packet_created[l][r][c][p] = true;
-                      }
-                    }
-                    p_x[c][r] += 1;
-                    if (p_x[c][r] == cr->npw) {
-                      p_x[c][r] = 0;
-                      p_y[c][r] += 1;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
-      case 5:  // PRCL (ISO/IEC 15444-2, I.2.6): position-resolution level-component-layer.
-               // RPCL body with the resolution loop nested inside the spatial (y, x) loops.
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (uint32_t y : y_examin) {
-          for (uint32_t x : x_examin) {
-            for (r = RS; r < RE; r++) {
-              for (c = CS; c < CE; c++) {
-                c_NL = this->tcomp[c].NL;
-                if (r <= c_NL) {
-                  cPP = this->tcomp[c].get_precinct_size(r);
-                  cr  = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    element_siz tr0 = cr->get_pos0();
-                    x_cond          = false;
-                    y_cond          = false;
-                    main_header.SIZ->get_subsampling_factor(csub, c);
-                    {
-                      const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                      const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                      y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                    }
-                    if (x_cond && y_cond) {
-                      p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                      cp = cr->access_precinct(p);
-                      for (l = 0; l < LYE; l++) {
-                        if (!is_packet_created[l][r][c][p]) {
-                          this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
-                          is_packet_created[l][r][c][p] = true;
-                        }
-                      }
-                      p_x[c][r] += 1;
-                      if (p_x[c][r] == cr->npw) {
-                        p_x[c][r] = 0;
-                        p_y[c][r] += 1;
-                      }
-                    }
-                  }
-                }
-              }
+      case 5:  // PRCL (ISO/IEC 15444-2, I.2.6)
+        // The precincts the progression finds, in its order (precincts_in_position_order()).
+        this->precincts_in_position_order(main_header, PO, RS, RE, CS, CE, visits);
+        for (const precinct_visit &v : visits) {
+          c  = v.c;
+          r  = v.r;
+          p  = v.p;
+          cr = this->tcomp[c].access_resolution(r);
+          cp = cr->access_precinct(p);
+          for (l = 0; l < LYE; l++) {
+            if (!is_packet_created[l][r][c][p]) {
+              this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
+              is_packet_created[l][r][c][p] = true;
             }
           }
         }
@@ -6223,12 +5800,12 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
     at_l operator[](size_t l) const { return at_l{*this, l}; }
   } is_packet_done{packet_done, prc_base, tile_precincts, res_stride};
 
-  uint8_t PO, RS, RE, r, local_RE;
+  uint8_t PO, RS, RE, r;
   uint16_t LYE, CS, CE, c, l;
   uint32_t p;
-  bool x_cond, y_cond;
   j2k_resolution *cr;
   j2k_precinct *cp;
+  std::vector<precinct_visit> visits;  // the precincts of a position-driven order, in its order
 
   for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
     RS  = porder_info.RSpoc[i];
@@ -6237,13 +5814,6 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
     RE  = porder_info.REpoc[i];
     CE  = std::min(porder_info.CEpoc[i], num_components);
     PO  = porder_info.Ppoc[i];
-    std::vector<std::vector<uint32_t>> p_x(num_components, std::vector<uint32_t>(max_c_NL + 1U, 0));
-    std::vector<std::vector<uint32_t>> p_y(num_components, std::vector<uint32_t>(max_c_NL + 1U, 0));
-    precinct_step PP;
-    element_siz cPP, csub;
-    std::vector<uint32_t> x_examin;
-    std::vector<uint32_t> y_examin;
-
     switch (PO) {
       case 0:  // LRCP
         for (l = 0; l < LYE; l++) {
@@ -6289,197 +5859,27 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
           }
         }
         break;
-      case 2: {  // RPCL
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (r = RS; r < RE; r++) {
-          for (uint32_t y : y_examin) {
-            for (uint32_t x : x_examin) {
-              for (c = CS; c < CE; c++) {
-                c_NL = this->tcomp[c].NL;
-                if (r <= c_NL) {
-                  cPP = this->tcomp[c].get_precinct_size(r);
-                  cr  = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    element_siz tr0 = cr->get_pos0();
-                    x_cond          = false;
-                    y_cond          = false;
-                    main_header.SIZ->get_subsampling_factor(csub, c);
-                    {
-                      const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                      const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                      y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                    }
-                    if (x_cond && y_cond) {
-                      p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                      cp = cr->access_precinct(p);
-                      for (l = 0; l < LYE; l++) {
-                        if (!is_packet_done[l][r][c][p]) {
-                          emit_sop(sink);
-                          write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
-                          is_packet_done[l][r][c][p] = true;
-                        }
-                      }
-                      p_x[c][r] += 1;
-                      if (p_x[c][r] == cr->npw) {
-                        p_x[c][r] = 0;
-                        p_y[c][r] += 1;
-                      }
-                    }
-                  }
-                }
-              }
+      case 2:  // RPCL
+      case 3:  // PCRL
+      case 4:  // CPRL
+      case 5:  // PRCL (ISO/IEC 15444-2, I.2.6)
+        // The precincts the progression finds, in its order (precincts_in_position_order()).
+        this->precincts_in_position_order(main_header, PO, RS, RE, CS, CE, visits);
+        for (const precinct_visit &v : visits) {
+          c  = v.c;
+          r  = v.r;
+          p  = v.p;
+          cr = this->tcomp[c].access_resolution(r);
+          cp = cr->access_precinct(p);
+          for (l = 0; l < LYE; l++) {
+            if (!is_packet_done[l][r][c][p]) {
+              emit_sop(sink);
+              write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
+              is_packet_done[l][r][c][p] = true;
             }
           }
         }
         break;
-      }
-      case 3: {  // PCRL
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (uint32_t y : y_examin) {
-          for (uint32_t x : x_examin) {
-            for (c = CS; c < CE; c++) {
-              c_NL     = this->tcomp[c].NL;
-              local_RE = ((c_NL + 1) < RE) ? static_cast<uint8_t>(c_NL + 1U) : RE;
-              for (r = RS; r < local_RE; r++) {
-                cPP = this->tcomp[c].get_precinct_size(r);
-                cr  = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  element_siz tr0 = cr->get_pos0();
-                  x_cond          = false;
-                  y_cond          = false;
-                  main_header.SIZ->get_subsampling_factor(csub, c);
-                  {
-                    const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                    const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                    y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                  }
-                  if (x_cond && y_cond) {
-                    p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                    cp = cr->access_precinct(p);
-                    for (l = 0; l < LYE; l++) {
-                      if (!is_packet_done[l][r][c][p]) {
-                        emit_sop(sink);
-                        write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
-                        is_packet_done[l][r][c][p] = true;
-                      }
-                    }
-                    p_x[c][r] += 1;
-                    if (p_x[c][r] == cr->npw) {
-                      p_x[c][r] = 0;
-                      p_y[c][r] += 1;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
-      }
-      case 4: {  // CPRL
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (c = CS; c < CE; c++) {
-          c_NL     = this->tcomp[c].NL;
-          local_RE = ((c_NL + 1) < RE) ? static_cast<uint8_t>(c_NL + 1U) : RE;
-          for (uint32_t y : y_examin) {
-            for (uint32_t x : x_examin) {
-              for (r = RS; r < local_RE; r++) {
-                cPP = this->tcomp[c].get_precinct_size(r);
-                cr  = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  element_siz tr0 = cr->get_pos0();
-                  x_cond          = false;
-                  y_cond          = false;
-                  main_header.SIZ->get_subsampling_factor(csub, c);
-                  {
-                    const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                    const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                    x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                    y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                  }
-                  if (x_cond && y_cond) {
-                    p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                    cp = cr->access_precinct(p);
-                    for (l = 0; l < LYE; l++) {
-                      if (!is_packet_done[l][r][c][p]) {
-                        emit_sop(sink);
-                        write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
-                        is_packet_done[l][r][c][p] = true;
-                      }
-                    }
-                    p_x[c][r] += 1;
-                    if (p_x[c][r] == cr->npw) {
-                      p_x[c][r] = 0;
-                      p_y[c][r] += 1;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
-      }
-      case 5: {  // PRCL (ISO/IEC 15444-2, I.2.6): position-resolution level-component-layer.
-                 // RPCL body with the resolution loop nested inside the spatial (y, x) loops.
-        this->find_gcd_of_precinct_size(main_header, PP);
-        precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
-        precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
-        for (uint32_t y : y_examin) {
-          for (uint32_t x : x_examin) {
-            for (r = RS; r < RE; r++) {
-              for (c = CS; c < CE; c++) {
-                c_NL = this->tcomp[c].NL;
-                if (r <= c_NL) {
-                  cPP = this->tcomp[c].get_precinct_size(r);
-                  cr  = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    element_siz tr0 = cr->get_pos0();
-                    x_cond          = false;
-                    y_cond          = false;
-                    main_header.SIZ->get_subsampling_factor(csub, c);
-                    {
-                      const DFS_marker *cdfs = this->tcomp[c].dfs_info;
-                      const uint8_t hd = cdfs ? cdfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      const uint8_t vd = cdfs ? cdfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-                      x_cond                 = is_precinct_start(x, pos0.x, csub.x, cPP.x, hd, tr0.x);
-                      y_cond                 = is_precinct_start(y, pos0.y, csub.y, cPP.y, vd, tr0.y);
-                    }
-                    if (x_cond && y_cond) {
-                      p  = p_x[c][r] + p_y[c][r] * cr->npw;
-                      cp = cr->access_precinct(p);
-                      for (l = 0; l < LYE; l++) {
-                        if (!is_packet_done[l][r][c][p]) {
-                          emit_sop(sink);
-                          write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
-                          is_packet_done[l][r][c][p] = true;
-                        }
-                      }
-                      p_x[c][r] += 1;
-                      if (p_x[c][r] == cr->npw) {
-                        p_x[c][r] = 0;
-                        p_y[c][r] += 1;
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
-      }
       default:
         open_htj2k::detail::fail(
             "Progression order number shall be in the range from 0 "
@@ -6606,42 +6006,73 @@ void j2k_tile::read_packet(j2k_precinct *current_precint, j2k_resolution *cr, ui
   }
 }
 
-static uint64_t gcd_u64(uint64_t a, uint64_t b) {
-  while (b != 0) {
-    const uint64_t t = a % b;
-    a                = b;
-    b                = t;
-  }
-  return a;
-}
-
-// The position-driven progressions find a precinct of resolution r of component c at a
-// reference-grid coordinate that is a multiple of sub * 2^(log2PP + depth) (is_precinct_start())
-// or the tile's first one.  Along each axis, the step is the greatest common divisor of those
-// multiples over every resolution of every component, so the coordinates the progressions
-// examine (precinct_positions()) include every precinct and as few others as the divisor allows.
-// The step was 2^log2PP of the smallest precinct, without the sub-sampling and the levels below
-// the resolution: a tile of 65280 x 255 whose component is sub-sampled by 255, with 1 x 1
-// precincts at resolution 0 of 8 levels, had all its 16.6 million coordinates examined, where
-// precincts start only at multiples of 65280, that is at its first coordinate.
-void j2k_tile::find_gcd_of_precinct_size(j2k_main_header &main_header, precinct_step &out) {
-  uint64_t gx = 0, gy = 0;
+// The position-driven progressions (RPCL, PCRL, CPRL and PRCL; ISO/IEC 15444-1 B.12.1.3 to
+// B.12.1.5, ISO/IEC 15444-2 I.2.6) go over the reference grid of the tile, and find precinct k
+// of resolution r of component c where a coordinate y, x is a multiple of
+// sub * 2^(log2PP + depth) on each axis (sub the component's sub-sampling factor, log2PP the
+// resolution's precinct size and depth its decomposition levels below the image), or the tile's
+// first coordinate when the resolution's first precinct is cut there.  Precinct k along an axis
+// is found at the tile's first coordinate p0 if it is the first one and cut, and otherwise at
+// (k0 + k) * sub * 2^(log2PP + depth), k0 = floor(r0 / 2^log2PP) and r0 the resolution's first
+// coordinate: those are the coordinates of the tile where the test holds, one for each precinct.
+// This lists every precinct of components [CS, CE) and resolutions [RS, RE) there, sorted in the
+// order of PO: RPCL by r, y, x, c; PCRL by y, x, c, r; CPRL by c, y, x, r; PRCL by y, x, r, c.
+// Going over the coordinates of the tile instead took a step for each one: a 127-byte codestream
+// had 16.6 million examined, and components sub-sampled by 192 to 255 make every coordinate one
+// of them.  The list holds the precincts that exist, which the decoder's budget bounds.
+void j2k_tile::precincts_in_position_order(j2k_main_header &main_header, uint8_t PO, uint8_t RS, uint8_t RE,
+                                           uint16_t CS, uint16_t CE, std::vector<precinct_visit> &out) {
+  out.clear();
   element_siz csub;
-  for (uint16_t c = 0; c < num_components; c++) {
+  for (uint16_t c = CS; c < CE; ++c) {
     const uint8_t c_NL    = this->tcomp[c].NL;
     const DFS_marker *dfs = this->tcomp[c].dfs_info;
+    const uint8_t re      = std::min<uint8_t>(RE, static_cast<uint8_t>(c_NL + 1U));
     main_header.SIZ->get_subsampling_factor(csub, c);
-    for (uint8_t r = 0; r <= c_NL; r++) {
+    for (uint8_t r = RS; r < re; ++r) {
+      j2k_resolution *cr = this->tcomp[c].access_resolution(r);
+      if (cr->is_empty) continue;
       const element_siz PP = this->tcomp[c].get_precinct_size(r);
+      const element_siz r0 = cr->get_pos0();
       const uint8_t hd     = dfs ? dfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
       const uint8_t vd     = dfs ? dfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
-      gx                   = gcd_u64(gx, uint64_t{csub.x} << (PP.x + hd));
-      gy                   = gcd_u64(gy, uint64_t{csub.y} << (PP.y + vd));
+      const uint64_t sx    = uint64_t{csub.x} << (PP.x + hd);
+      const uint64_t sy    = uint64_t{csub.y} << (PP.y + vd);
+      const uint64_t kx0   = r0.x >> PP.x;
+      const uint64_t ky0   = r0.y >> PP.y;
+      const bool cut_x     = (r0.x & ((1U << PP.x) - 1U)) != 0;
+      const bool cut_y     = (r0.y & ((1U << PP.y) - 1U)) != 0;
+      for (uint32_t j = 0; j < cr->nph; ++j) {
+        const uint32_t y = (j == 0 && cut_y) ? this->pos0.y : static_cast<uint32_t>((ky0 + j) * sy);
+        for (uint32_t i = 0; i < cr->npw; ++i) {
+          const uint32_t x = (i == 0 && cut_x) ? this->pos0.x : static_cast<uint32_t>((kx0 + i) * sx);
+          out.push_back(precinct_visit{y, x, i + j * cr->npw, c, r});
+        }
+      }
     }
   }
-  // Without a component (or a sub-sampling factor), only the tile's first coordinate.
-  out.x = (gx != 0) ? gx : uint64_t{1} << 32;
-  out.y = (gy != 0) ? gy : uint64_t{1} << 32;
+  switch (PO) {
+    case 2:  // RPCL
+      std::sort(out.begin(), out.end(), [](const precinct_visit &a, const precinct_visit &b) {
+        return std::tie(a.r, a.y, a.x, a.c) < std::tie(b.r, b.y, b.x, b.c);
+      });
+      break;
+    case 3:  // PCRL
+      std::sort(out.begin(), out.end(), [](const precinct_visit &a, const precinct_visit &b) {
+        return std::tie(a.y, a.x, a.c, a.r) < std::tie(b.y, b.x, b.c, b.r);
+      });
+      break;
+    case 4:  // CPRL
+      std::sort(out.begin(), out.end(), [](const precinct_visit &a, const precinct_visit &b) {
+        return std::tie(a.c, a.y, a.x, a.r) < std::tie(b.c, b.y, b.x, b.r);
+      });
+      break;
+    default:  // PRCL
+      std::sort(out.begin(), out.end(), [](const precinct_visit &a, const precinct_visit &b) {
+        return std::tie(a.y, a.x, a.r, a.c) < std::tie(b.y, b.x, b.r, b.c);
+      });
+      break;
+  }
 }
 
 void j2k_tile::ycbcr_to_rgb() {
