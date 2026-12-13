@@ -104,6 +104,19 @@
   main header, was refused after 0.47 s (18 s in a fuzzing run, whose limit is
   25 s) and is now refused before any tile is set up. The conformance
   codestreams take at most 90,000 steps.
+- Decoder, encoder and transcoder: the position-driven progression orders
+  (RPCL, PCRL, CPRL, and PRCL of Part 2) now go over the list of the precincts
+  that exist, sorted in the order of the progression, instead of over
+  coordinates of the tile. Components with sub-sampling factors without a
+  common divisor (192 to 255, say) made every coordinate one to examine: 4
+  tiles of 700 x 700 took 0.5 s on a Ryzen 9 9950X to decode in RPCL, PCRL or
+  CPRL, or to transcode into those orders, with the budget of 2^28 steps, and
+  are refused after 0.1 s with that of 2^26 (above); they now decode and
+  transcode in under 20 ms. The steps these orders count against the decoder's budget are now the
+  precincts of each progression change, not its precinct positions, so a
+  codestream that `open_htj2k_transcode -order RPCL` (or PCRL or CPRL) refused
+  as taking too many steps to write, `order_steps_2c.j2k` in the tests, now
+  transcodes. Output is unchanged.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones
