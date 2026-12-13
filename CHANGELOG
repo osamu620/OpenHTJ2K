@@ -95,6 +95,15 @@
   component, which `open_htj2k_transcode -order RPCL` (or PCRL or CPRL) refused
   as taking too many steps, is now transcoded. Output is unchanged, and an
   ordinary RPCL decode or encode runs about 1% fewer instructions.
+- Decoder and transcoder: the budget of packet progression steps is the larger
+  of 2^26 steps and 64 per codestream byte, where it was 2^28 and 64 per byte.
+  A codestream refused at the budget has first taken the steps it allows: on a
+  Ryzen 9 9950X up to 0.13 s instead of 0.5 s, and under the fuzzing
+  sanitizers about 2 s instead of 8 s or more. A 32 KB codestream from the
+  fuzzer, 100 tiles of one sample with 4000 progression order changes in its
+  main header, was refused after 0.47 s (18 s in a fuzzing run, whose limit is
+  25 s) and is now refused before any tile is set up. The conformance
+  codestreams take at most 90,000 steps.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones

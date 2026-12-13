@@ -668,7 +668,7 @@ _sec_rejects(security_line_buffers_budget security_line_buffers_budget.j2c
 # Set-up work sized by header values: 9361 progression order changes in the main header,
 # each replayed over the packets of every one of 65535 tiles (65 KB; 30 s), and 16384
 # components in 65535 tiles without data (49 KB; minutes).  The decoder bounds the
-# progression steps by the larger of 2^28 and 64 per codestream byte, and the
+# progression steps by the larger of 2^26 and 64 per codestream byte, and the
 # tile-components set up by the larger of 2^20 and one per codestream byte.
 _sec_rejects(security_poc_steps_budget security_poc_steps_budget.j2c
              "the packet progressions of its 65535 tiles would take more than .* not supported" mt)
@@ -705,6 +705,15 @@ _sec_rejects(security_progression_loops_poc security_progression_loops_poc.j2c
              "the packet progressions of its 4 tiles would take more than .* not supported" mt)
 _sec_rejects(security_progression_loops_cod security_progression_loops_cod.j2c
              "tile 0: its packet progressions would take more than .* not supported" mt)
+# A codestream refused at the budget has taken its steps first.  The next file (32 KB, from
+# the fuzzer) is security_poc_steps_tile_cod.j2c with 32 decomposition levels in the COD of
+# the tile-parts and 31 tiles without tile-parts: those take the 4000 main-header changes
+# over 33 resolutions of 32 components, about 8.4 million steps a tile.  With the floor of
+# 2^28 it was refused at the 31st tile, after 0.47 s (18 s under the fuzzing sanitizers,
+# whose limit is 25 s); with the floor of 2^26 the check before the tiles are set up refuses
+# it at once (at least 2.2 million steps a tile).
+_sec_rejects(security_poc_steps_floor security_poc_steps_floor.j2c
+             "would take more than 67108864 steps, the larger of 2\\^26" mt)
 
 # Packet-header work sized by header values: 2048 x 2048 in 4 x 4 code-blocks (262144 of
 # them, in one precinct) and 4096 layers, each packet one byte that says "not empty, no
