@@ -321,8 +321,10 @@ if(TARGET open_htj2k_transcode)
   # both files transcode in each.  order_steps_layers.j2k (572 bytes) has 128 components
   # sub-sampled by 2 x 1 in tiles of one column from x = 1, so that its first tile has no sample,
   # with 32 levels and 65535 layers, in RPCL: its first tile is read in a pass over its
-  # components and resolutions, which LRCP and RLCP with -layers keep would make once for each
-  # layer.  Those are refused at once, as the decoder refuses the same file in them.
+  # components and resolutions, which LRCP and RLCP with -layers keep made once for each layer,
+  # and the writer refused it.  They now go over the resolutions that have precincts alone: the
+  # first tile is written, and the second, with a sample of each component, is refused for its
+  # 65535 layers of packets.
   foreach(_o RPCL PCRL CPRL)
     tc_add(order_steps_${_o} INPUT ${_tc_data}/order_steps.j2k TRANS_ARGS "-order@@${_o}")
     tc_add(order_steps_2c_${_o} INPUT ${_tc_data}/order_steps_2c.j2k TRANS_ARGS "-order@@${_o}")
@@ -331,7 +333,7 @@ if(TARGET open_htj2k_transcode)
   foreach(_o LRCP RLCP)
     tc_add(order_steps_layers_${_o} INPUT ${_tc_data}/order_steps_layers.j2k MODE reject
            TRANS_ARGS "-order@@${_o}@@-layers@@keep"
-           PATTERN "packets in ${_o} would take more than [0-9]+ steps to write")
+           PATTERN "tile 1 declares [0-9]+ packets \\(65535 layers\\), more than the codestream can hold")
     set_tests_properties(tc_order_steps_layers_${_o} PROPERTIES TIMEOUT 60)
   endforeach()
   tc_add(order_steps_rlcp INPUT ${_tc_data}/order_steps.j2k TRANS_ARGS "-order@@RLCP")

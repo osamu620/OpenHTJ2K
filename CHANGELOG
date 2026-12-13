@@ -117,6 +117,19 @@
   codestream that `open_htj2k_transcode -order RPCL` (or PCRL or CPRL) refused
   as taking too many steps to write, `order_steps_2c.j2k` in the tests, now
   transcodes. Output is unchanged.
+- Decoder, encoder and transcoder: the layer-driven progression orders (LRCP,
+  RLCP) now go over the resolutions that have precincts alone, once for each
+  layer, instead of over every resolution of every component. A tile-component
+  without samples has no precincts, and those loops made it cost its
+  resolutions times the layers: 254 tiles of one column without samples in 64
+  components, with 400 layers, were refused for taking too many steps, and now
+  decode in 0.04 s on a Ryzen 9 9950X. Under the fuzzing sanitizers, a 3.9 KB
+  codestream of that kind that transcode_fuzzer transcodes, decodes,
+  transcodes back and decodes took 21 s and now takes 4.5 s. The steps these
+  orders count are now the layers times the resolutions with precincts, so
+  codestreams whose tiles without samples were refused for their steps are now
+  refused, at once, for the packets of their first tile with samples, or
+  decoded. Output is unchanged.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones

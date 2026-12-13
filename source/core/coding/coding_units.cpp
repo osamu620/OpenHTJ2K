@@ -4908,10 +4908,9 @@ bool j2k_tile::decode_inline() const {
 // main header; the changes of later tile-parts follow those (add_tile_part()).
 // create_tile_buf() counts a change as one step if it covers no component or resolution,
 // and otherwise at least its components times its resolutions (plus one), with the
-// resolutions limited to those of the component that has the most: that many once, and once
-// more for each layer (LRCP, RLCP).  Every such tile takes at least those steps of the
-// main-header changes.  A tile with its own coding style
-// or changes is not counted.
+// resolutions limited to those of the component that has the most.  Every such tile takes at
+// least those steps of the main-header changes.  A tile with its own coding style or changes
+// is not counted.
 void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::vector<j2k_tile> &tiles) {
   const POC_marker *poc = main_header.POC.get();
   if (poc == nullptr || poc->nPOC == 0 || main_header.COD == nullptr) return;
@@ -4930,21 +4929,15 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
                                                                   : main_header.COD->get_dwt_levels();
     max_NL           = std::max(max_NL, NL);
   }
-  const uint16_t numlayers = main_header.COD->get_number_of_layers();
   const uint64_t max_steps = max_progression_steps(main_header);
   uint64_t tile_steps      = 0;
   for (unsigned long i = 0; i < poc->nPOC; ++i) {
-    const uint8_t RS   = poc->RSpoc[i];
-    const uint8_t RE   = std::min<uint8_t>(poc->REpoc[i], static_cast<uint8_t>(max_NL + 1));
-    const uint16_t CS  = poc->CSpoc[i];
-    const uint16_t CE  = std::min(poc->CEpoc[i], num_components);
-    const uint16_t LYE = std::min(poc->LYEpoc[i], numlayers);
-    if (RE <= RS || CE <= CS) {
-      tile_steps = sat_add(tile_steps, 1);
-    } else {
-      const uint64_t grid = static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
-      tile_steps = sat_add(tile_steps, sat_mul(grid, uint64_t{1} + ((poc->Ppoc[i] < 2) ? LYE : 0U)));
-    }
+    const uint8_t RS    = poc->RSpoc[i];
+    const uint8_t RE    = std::min<uint8_t>(poc->REpoc[i], static_cast<uint8_t>(max_NL + 1));
+    const uint16_t CS   = poc->CSpoc[i];
+    const uint16_t CE   = std::min(poc->CEpoc[i], num_components);
+    const uint64_t grid = (RE <= RS || CE <= CS) ? 1 : static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
+    tile_steps          = sat_add(tile_steps, grid);
     if (sat_mul(tile_steps, num_tiles) > max_steps) {
       open_htj2k::detail::fail(
           "codestream: the packet progressions of its %llu tiles would take more than %llu steps, the "
@@ -4957,21 +4950,25 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
 
 // The writers (write_packets_direct_impl(), get_packet_lengths()) go through one progression
 // change over every layer, resolution and component of the tile, in progression_order: its steps,
-// counted as create_tile_buf() counts a change's, are those loops (the list of precincts of the
-// position-driven orders included) and the packets they write.
+// counted as create_tile_buf() counts a change's, are those loops (the lists of the precincts of
+// the position-driven orders and of the resolutions with precincts of the layer-driven ones
+// included) and the packets they write.
 void j2k_tile::check_write_progression_steps(j2k_main_header &main_header) {
-  uint8_t max_c_NL       = 0;
-  uint64_t box_precincts = 0;
+  uint8_t max_c_NL        = 0;
+  uint64_t box_precincts  = 0;
+  uint64_t with_precincts = 0;
   for (uint16_t c = 0; c < num_components; c++) {
     max_c_NL = std::max(max_c_NL, this->tcomp[c].NL);
     for (uint8_t r = 0; r <= this->tcomp[c].NL; r++) {
       const j2k_resolution *res = this->tcomp[c].access_resolution(r);
       box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
+      if (!res->is_empty && res->npw * res->nph != 0) ++with_precincts;
     }
   }
-  const uint64_t grid           = static_cast<uint64_t>(num_components) * (max_c_NL + 2U);
-  const uint64_t steps          = sat_add(sat_add(grid, sat_mul(numlayers, box_precincts)),
-                                 (progression_order < 2) ? sat_mul(numlayers, grid) : box_precincts);
+  const uint64_t grid = static_cast<uint64_t>(num_components) * (max_c_NL + 2U);
+  const uint64_t steps =
+      sat_add(sat_add(grid, sat_mul(numlayers, box_precincts)),
+              (progression_order < 2) ? sat_mul(numlayers, with_precincts) : box_precincts);
   main_header.progression_steps = sat_add(main_header.progression_steps, steps);
   const uint64_t max_steps      = max_progression_steps(main_header);
   if (main_header.progression_steps > max_steps) {
@@ -5228,8 +5225,10 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
     j2k_precinct *cp   = nullptr;
     cached_crp_.clear();
     cached_crp_.reserve(num_packets);
-    // The precincts of a position-driven progression change, in its order.
+    // The precincts of a position-driven progression change, in its order, and the resolutions
+    // with precincts of a layer-driven one.
     std::vector<precinct_visit> visits;
+    std::vector<resolution_ref> rcs;
     // The steps of the progressions below, which header values alone can make huge (thousands
     // of progression changes, each over every packet of every tile): a codestream may take at
     // most the larger of kMinProgressionSteps and kProgressionStepsPerByte per codestream byte,
@@ -5252,20 +5251,23 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
       {
         uint64_t steps = 1;
         if (!empty_change) {
-          uint64_t box_precincts = 0;
+          uint64_t box_precincts  = 0;
+          uint64_t with_precincts = 0;
           for (c = CS; c < CE; c++) {
             const uint8_t re = std::min<uint8_t>(RE, static_cast<uint8_t>(this->tcomp[c].NL + 1));
             for (r = RS; r < re; r++) {
               const j2k_resolution *res = this->tcomp[c].access_resolution(r);
               box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
+              if (!res->is_empty && res->npw * res->nph != 0) ++with_precincts;
             }
           }
           // Components times resolutions (and one more, for the component loops of their own),
-          // which the loops go over once, and again for each layer (LRCP, RLCP); the list of the
-          // precincts (RPCL, PCRL, CPRL, PRCL); and the layers of each precinct.
+          // which the loops go over once to list the resolutions with precincts (LRCP, RLCP) or
+          // the precincts (RPCL, PCRL, CPRL, PRCL); the listed resolutions again for each layer
+          // (LRCP, RLCP), or the listed precincts; and the layers of each precinct.
           const uint64_t grid = static_cast<uint64_t>(CE - CS) * (RE - RS + 1U);
           steps               = sat_add(sat_add(grid, sat_mul(LYE, box_precincts)),
-                          (PO < 2) ? sat_mul(LYE, grid) : box_precincts);
+                          (PO < 2) ? sat_mul(LYE, with_precincts) : box_precincts);
         }
         main_header.progression_steps = sat_add(main_header.progression_steps, steps);
         if (main_header.progression_steps > max_steps) {
@@ -5280,61 +5282,33 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
 
       switch (PO) {
         case 0:  // LRCP
-          for (l = 0; l < LYE; l++) {
-            for (r = RS; r < RE; r++) {
-              for (c = CS; c < CE; c++) {
-                c_NL = this->tcomp[c].NL;
-                if (r <= c_NL) {
-                  cr = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    for (p = 0; p < cr->npw * cr->nph; p++) {
-                      cp = cr->access_precinct(p);
-                      if (!packet_read_flag(l, r, c, p)) {
-                        cached_crp_.push_back({p, c, l, r});
-                        {
-                          const uint64_t _pk_off = packet_observer_ ? tile_buf->get_total_position() : 0u;
-                          this->read_packet(
-                              cp, cr, c, l,
-                              precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
-                          if (packet_observer_) {
-                            packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
-                                             tile_buf->get_total_position() - _pk_off);
-                          }
-                        }
-                        packet_read_flag(l, r, c, p) = true;
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-          break;
         case 1:  // RLCP
-          for (r = RS; r < RE; r++) {
+          // The resolutions of the change that have precincts (resolutions_with_precincts()):
+          // LRCP goes over all of them for each layer, RLCP over those of one resolution.
+          this->resolutions_with_precincts(RS, RE, CS, CE, rcs);
+          for (size_t a = 0, b = 0; a < rcs.size(); a = b) {
+            b = a + 1;
+            while (b < rcs.size() && (PO == 0 || rcs[b].r == rcs[a].r)) ++b;
             for (l = 0; l < LYE; l++) {
-              for (c = CS; c < CE; c++) {
-                c_NL = this->tcomp[c].NL;
-                if (r <= c_NL) {
-                  cr = this->tcomp[c].access_resolution(r);
-                  if (!cr->is_empty) {
-                    for (p = 0; p < cr->npw * cr->nph; p++) {
-                      cp = cr->access_precinct(p);
-                      if (!packet_read_flag(l, r, c, p)) {
-                        cached_crp_.push_back({p, c, l, r});
-                        {
-                          const uint64_t _pk_off = packet_observer_ ? tile_buf->get_total_position() : 0u;
-                          this->read_packet(
-                              cp, cr, c, l,
-                              precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
-                          if (packet_observer_) {
-                            packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
-                                             tile_buf->get_total_position() - _pk_off);
-                          }
-                        }
-                        packet_read_flag(l, r, c, p) = true;
+              for (size_t k = a; k < b; ++k) {
+                r  = rcs[k].r;
+                c  = rcs[k].c;
+                cr = this->tcomp[c].access_resolution(r);
+                for (p = 0; p < cr->npw * cr->nph; p++) {
+                  cp = cr->access_precinct(p);
+                  if (!packet_read_flag(l, r, c, p)) {
+                    cached_crp_.push_back({p, c, l, r});
+                    {
+                      const uint64_t _pk_off = packet_observer_ ? tile_buf->get_total_position() : 0u;
+                      this->read_packet(
+                          cp, cr, c, l,
+                          precinct_filter_ && !precinct_filter_(static_cast<uint16_t>(c), r, p));
+                      if (packet_observer_) {
+                        packet_observer_(static_cast<uint16_t>(c), r, p, l, _pk_off,
+                                         tile_buf->get_total_position() - _pk_off);
                       }
                     }
+                    packet_read_flag(l, r, c, p) = true;
                   }
                 }
               }
@@ -5533,6 +5507,7 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
   j2k_precinct *cp    = nullptr;
   size_t packet_count = 0;
   std::vector<precinct_visit> visits;  // the precincts of a position-driven order, in its order
+  std::vector<resolution_ref> rcs;     // the resolutions with precincts of a layer-driven order
   for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
     RS  = porder_info.RSpoc[i];
     CS  = porder_info.CSpoc[i];
@@ -5542,41 +5517,23 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
     PO  = porder_info.Ppoc[i];
     switch (PO) {
       case 0:  // LRCP
-        for (l = 0; l < LYE; l++) {
-          for (r = RS; r < RE; r++) {
-            for (c = CS; c < CE; c++) {
-              c_NL = this->tcomp[c].NL;
-              if (r <= c_NL) {
-                cr = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  for (p = 0; p < cr->npw * cr->nph; p++) {
-                    cp = cr->access_precinct(p);
-                    if (!is_packet_created[l][r][c][p]) {
-                      this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
-                      is_packet_created[l][r][c][p] = true;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
       case 1:  // RLCP
-        for (r = RS; r < RE; r++) {
+        // The resolutions of the change that have precincts (resolutions_with_precincts()):
+        // LRCP goes over all of them for each layer, RLCP over those of one resolution.
+        this->resolutions_with_precincts(RS, RE, CS, CE, rcs);
+        for (size_t a = 0, b = 0; a < rcs.size(); a = b) {
+          b = a + 1;
+          while (b < rcs.size() && (PO == 0 || rcs[b].r == rcs[a].r)) ++b;
           for (l = 0; l < LYE; l++) {
-            for (c = CS; c < CE; c++) {
-              c_NL = this->tcomp[c].NL;
-              if (r <= c_NL) {
-                cr = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  for (p = 0; p < cr->npw * cr->nph; p++) {
-                    cp = cr->access_precinct(p);
-                    if (!is_packet_created[l][r][c][p]) {
-                      this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
-                      is_packet_created[l][r][c][p] = true;
-                    }
-                  }
+            for (size_t k = a; k < b; ++k) {
+              r  = rcs[k].r;
+              c  = rcs[k].c;
+              cr = this->tcomp[c].access_resolution(r);
+              for (p = 0; p < cr->npw * cr->nph; p++) {
+                cp = cr->access_precinct(p);
+                if (!is_packet_created[l][r][c][p]) {
+                  this->packet[packet_count++]  = j2c_packet(l, r, c, p, cp, cr->num_bands);
+                  is_packet_created[l][r][c][p] = true;
                 }
               }
             }
@@ -5806,6 +5763,7 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
   j2k_resolution *cr;
   j2k_precinct *cp;
   std::vector<precinct_visit> visits;  // the precincts of a position-driven order, in its order
+  std::vector<resolution_ref> rcs;     // the resolutions with precincts of a layer-driven order
 
   for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
     RS  = porder_info.RSpoc[i];
@@ -5816,43 +5774,24 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
     PO  = porder_info.Ppoc[i];
     switch (PO) {
       case 0:  // LRCP
-        for (l = 0; l < LYE; l++) {
-          for (r = RS; r < RE; r++) {
-            for (c = CS; c < CE; c++) {
-              c_NL = this->tcomp[c].NL;
-              if (r <= c_NL) {
-                cr = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  for (p = 0; p < cr->npw * cr->nph; p++) {
-                    if (!is_packet_done[l][r][c][p]) {
-                      cp = cr->access_precinct(p);
-                      emit_sop(sink);
-                      write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
-                      is_packet_done[l][r][c][p] = true;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        break;
       case 1:  // RLCP
-        for (r = RS; r < RE; r++) {
+        // The resolutions of the change that have precincts (resolutions_with_precincts()):
+        // LRCP goes over all of them for each layer, RLCP over those of one resolution.
+        this->resolutions_with_precincts(RS, RE, CS, CE, rcs);
+        for (size_t a = 0, b = 0; a < rcs.size(); a = b) {
+          b = a + 1;
+          while (b < rcs.size() && (PO == 0 || rcs[b].r == rcs[a].r)) ++b;
           for (l = 0; l < LYE; l++) {
-            for (c = CS; c < CE; c++) {
-              c_NL = this->tcomp[c].NL;
-              if (r <= c_NL) {
-                cr = this->tcomp[c].access_resolution(r);
-                if (!cr->is_empty) {
-                  for (p = 0; p < cr->npw * cr->nph; p++) {
-                    if (!is_packet_done[l][r][c][p]) {
-                      cp = cr->access_precinct(p);
-                      emit_sop(sink);
-                      write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
-                      is_packet_done[l][r][c][p] = true;
-                    }
-                  }
+            for (size_t k = a; k < b; ++k) {
+              r  = rcs[k].r;
+              c  = rcs[k].c;
+              cr = this->tcomp[c].access_resolution(r);
+              for (p = 0; p < cr->npw * cr->nph; p++) {
+                if (!is_packet_done[l][r][c][p]) {
+                  cp = cr->access_precinct(p);
+                  emit_sop(sink);
+                  write_precinct_data(sink, cp, cr->num_bands, l, numlayers);
+                  is_packet_done[l][r][c][p] = true;
                 }
               }
             }
@@ -6002,6 +5941,25 @@ void j2k_tile::read_packet(j2k_precinct *current_precint, j2k_resolution *cr, ui
         data_missing_ = true;
         cut_blocks_.push_back(block);
       }
+    }
+  }
+}
+
+// The resolutions [RS, RE) of components [CS, CE) that have precincts, by resolution and then
+// component.  The layer-driven progressions (LRCP, RLCP) went over every resolution of every
+// component for each layer, also where a tile-component has no samples and so no precincts:
+// tiles of one column without samples in 64 components of 33 resolutions, with 118 layers, took
+// 21 s under the fuzzing sanitizers when one input was transcoded, decoded, transcoded back
+// and decoded again.  They now go over this list, whose resolutions have packets in each layer.
+void j2k_tile::resolutions_with_precincts(uint8_t RS, uint8_t RE, uint16_t CS, uint16_t CE,
+                                          std::vector<resolution_ref> &out) {
+  out.clear();
+  for (uint8_t r = RS; r < RE; ++r) {
+    for (uint16_t c = CS; c < CE; ++c) {
+      if (r > this->tcomp[c].NL) continue;
+      const j2k_resolution *cr = this->tcomp[c].access_resolution(r);
+      if (cr->is_empty || cr->npw * cr->nph == 0) continue;
+      out.push_back(resolution_ref{r, c});
     }
   }
 }
