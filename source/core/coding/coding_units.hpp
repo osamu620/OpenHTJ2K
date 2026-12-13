@@ -172,6 +172,13 @@ class j2k_region {
 /********************************************************************************
  * Truncation points of a Part 1 code-block (the transcoder's quality layers)
  *******************************************************************************/
+// Along each axis, the step between the reference-grid coordinates that the position-driven
+// progressions (RPCL, PCRL, CPRL, PRCL) examine (j2k_tile::find_gcd_of_precinct_size()).
+struct precinct_step {
+  uint64_t x;
+  uint64_t y;
+};
+
 // A truncation point of a Part 1 (EBCOT) code-block: the end of one coding pass.  Cut
 // there, the code-block keeps the first `keep` bytes of its codeword segments and ends
 // the last one with the tail_len bytes in tail, which terminate it at that pass;
@@ -1043,8 +1050,9 @@ class j2k_tile : public j2k_tile_base {
   // Bytes of persistent state charged for this tile, and of all its state.
   uint64_t structure_bytes_ = 0;
   uint64_t charged_bytes_   = 0;
-  // function to retrieve greatest common divisor of precinct size among resolution levels
-  void find_gcd_of_precinct_size(element_siz &out);
+  // The steps between the reference-grid coordinates at which the position-driven progressions
+  // look for precincts of the tile (see the definition).
+  void find_gcd_of_precinct_size(j2k_main_header &main_header, precinct_step &out);
   // Whether the tile is small enough to set up and decode without the thread pool.
   OPENHTJ2K_NODISCARD bool decode_inline() const;
 

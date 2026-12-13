@@ -81,6 +81,20 @@
   instance's tasks they waited for those, and a worker that slept through its
   wake-up could have left them waiting for good (glibc before 2.41 can lose a
   condition-variable signal, sourceware bug 25847). Output is unchanged.
+- Decoder, encoder and transcoder: the position-driven progression orders
+  (RPCL, PCRL, CPRL, and PRCL of Part 2) step through the reference grid by the
+  greatest common divisor of the sizes, on that grid, of every resolution's
+  precincts: each precinct size scaled by the component's sub-sampling factor
+  and by 2 for each decomposition level below the resolution. They stepped by
+  the smallest precinct size alone, so a component with large sub-sampling
+  factors and 1 x 1 precincts at resolution 0 had every coordinate of its tiles
+  examined. A 127-byte codestream of one 65280 x 255 tile whose component is
+  sub-sampled by 255, with 8 levels, took 555 ms to transcode to RPCL and 585 ms
+  to decode in RPCL on a Ryzen 9 9950X, and over 25 s under the fuzzing
+  sanitizers; it now takes 0.7 ms and 3 ms. A codestream of one 65280 x 65280 tile with the same
+  component, which `open_htj2k_transcode -order RPCL` (or PCRL or CPRL) refused
+  as taking too many steps, is now transcoded. Output is unchanged, and an
+  ordinary RPCL decode or encode runs about 1% fewer instructions.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones

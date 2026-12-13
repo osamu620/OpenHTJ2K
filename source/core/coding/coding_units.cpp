@@ -1401,18 +1401,16 @@ static inline bool is_precinct_start(uint32_t p, uint32_t p0, uint32_t sub, uint
 }
 
 // Appends the coordinates those progressions examine along one axis of the tile [p0, p1):
-// p0, then each multiple of 2^log2step after it, with log2step the smallest precinct size.
+// p0, then each multiple of step after it, with step from find_gcd_of_precinct_size().
 // The multiples are counted from p0, not from 0: a tile far from the origin of the
 // reference grid (an image origin near 2^31 with 1 x 1 precincts) took 2^31 steps per tile.
-static void precinct_positions(std::vector<uint32_t> &out, uint32_t p0, uint32_t p1, uint32_t log2step) {
+static void precinct_positions(std::vector<uint32_t> &out, uint32_t p0, uint32_t p1, uint64_t step) {
   out.push_back(p0);
-  const uint64_t step = uint64_t{1} << log2step;
   for (uint64_t p = (p0 / step + 1) * step; p < p1; p += step) out.push_back(static_cast<uint32_t>(p));
 }
 
 // How many coordinates precinct_positions() appends.
-static uint64_t precinct_position_count(uint32_t p0, uint32_t p1, uint32_t log2step) {
-  const uint64_t step  = uint64_t{1} << log2step;
+static uint64_t precinct_position_count(uint32_t p0, uint32_t p1, uint64_t step) {
   const uint64_t first = (p0 / step + 1) * step;
   return 1 + ((first < p1) ? (p1 - 1 - first) / step + 1 : 0);
 }
@@ -4996,8 +4994,8 @@ void j2k_tile::check_write_progression_steps(j2k_main_header &main_header) {
       box_precincts += static_cast<uint64_t>(res->npw) * res->nph;
     }
   }
-  element_siz gPP;
-  this->find_gcd_of_precinct_size(gPP);
+  precinct_step gPP;
+  this->find_gcd_of_precinct_size(main_header, gPP);
   const uint64_t positions      = sat_mul(precinct_position_count(this->pos0.x, this->pos1.x, gPP.x),
                                           precinct_position_count(this->pos0.y, this->pos1.y, gPP.y));
   const uint64_t grid           = static_cast<uint64_t>(num_components) * (max_c_NL + 2U);
@@ -5276,8 +5274,8 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
     // loops, and the packets they read.
     const uint64_t max_steps = max_progression_steps(main_header);
     // The precinct positions of the position-driven orders, the same for every change.
-    element_siz gPP;
-    this->find_gcd_of_precinct_size(gPP);
+    precinct_step gPP;
+    this->find_gcd_of_precinct_size(main_header, gPP);
     const uint64_t positions = sat_mul(precinct_position_count(pos0.x, this->pos1.x, gPP.x),
                                        precinct_position_count(pos0.y, this->pos1.y, gPP.y));
     for (unsigned long i = 0; i < porder_info.nPOC; ++i) {
@@ -5320,7 +5318,8 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
       // (An order number past 5 is refused below even so.)
       if (empty_change && PO <= 5) continue;
 
-      element_siz PP, cPP, csub;
+      precinct_step PP;
+      element_siz cPP, csub;
       std::vector<uint32_t> x_examin;
       std::vector<uint32_t> y_examin;
 
@@ -5793,7 +5792,8 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
     std::vector<std::vector<uint32_t>> p_y(static_cast<uint32_t>(num_components),
                                            std::vector<uint32_t>(static_cast<uint32_t>(max_c_NL + 1), 0));
 
-    element_siz PP, cPP, csub;
+    precinct_step PP;
+    element_siz cPP, csub;
     std::vector<uint32_t> x_examin;
     std::vector<uint32_t> y_examin;
 
@@ -5841,7 +5841,7 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
         }
         break;
       case 2:  // RPCL
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (r = RS; r < RE; r++) {
@@ -5887,7 +5887,7 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
         }
         break;
       case 3:  // PCRL
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (uint32_t y : y_examin) {
@@ -5932,7 +5932,7 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
         }
         break;
       case 4:  // CPRL
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (c = CS; c < CE; c++) {
@@ -5978,7 +5978,7 @@ void j2k_tile::construct_packets(j2k_main_header &main_header) {
         break;
       case 5:  // PRCL (ISO/IEC 15444-2, I.2.6): position-resolution level-component-layer.
                // RPCL body with the resolution loop nested inside the spatial (y, x) loops.
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (uint32_t y : y_examin) {
@@ -6236,7 +6236,8 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
     PO  = porder_info.Ppoc[i];
     std::vector<std::vector<uint32_t>> p_x(num_components, std::vector<uint32_t>(max_c_NL + 1U, 0));
     std::vector<std::vector<uint32_t>> p_y(num_components, std::vector<uint32_t>(max_c_NL + 1U, 0));
-    element_siz PP, cPP, csub;
+    precinct_step PP;
+    element_siz cPP, csub;
     std::vector<uint32_t> x_examin;
     std::vector<uint32_t> y_examin;
 
@@ -6286,7 +6287,7 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
         }
         break;
       case 2: {  // RPCL
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (r = RS; r < RE; r++) {
@@ -6334,7 +6335,7 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
         break;
       }
       case 3: {  // PCRL
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (uint32_t y : y_examin) {
@@ -6381,7 +6382,7 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
         break;
       }
       case 4: {  // CPRL
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (c = CS; c < CE; c++) {
@@ -6429,7 +6430,7 @@ void j2k_tile::write_packets_direct_impl(j2k_main_header &main_header, Sink &sin
       }
       case 5: {  // PRCL (ISO/IEC 15444-2, I.2.6): position-resolution level-component-layer.
                  // RPCL body with the resolution loop nested inside the spatial (y, x) loops.
-        this->find_gcd_of_precinct_size(PP);
+        this->find_gcd_of_precinct_size(main_header, PP);
         precinct_positions(x_examin, pos0.x, this->pos1.x, PP.x);
         precinct_positions(y_examin, pos0.y, this->pos1.y, PP.y);
         for (uint32_t y : y_examin) {
@@ -6602,18 +6603,42 @@ void j2k_tile::read_packet(j2k_precinct *current_precint, j2k_resolution *cr, ui
   }
 }
 
-void j2k_tile::find_gcd_of_precinct_size(element_siz &out) {
-  element_siz PP;
-  uint8_t PPx = 16, PPy = 16;
+static uint64_t gcd_u64(uint64_t a, uint64_t b) {
+  while (b != 0) {
+    const uint64_t t = a % b;
+    a                = b;
+    b                = t;
+  }
+  return a;
+}
+
+// The position-driven progressions find a precinct of resolution r of component c at a
+// reference-grid coordinate that is a multiple of sub * 2^(log2PP + depth) (is_precinct_start())
+// or the tile's first one.  Along each axis, the step is the greatest common divisor of those
+// multiples over every resolution of every component, so the coordinates the progressions
+// examine (precinct_positions()) include every precinct and as few others as the divisor allows.
+// The step was 2^log2PP of the smallest precinct, without the sub-sampling and the levels below
+// the resolution: a tile of 65280 x 255 whose component is sub-sampled by 255, with 1 x 1
+// precincts at resolution 0 of 8 levels, had all its 16.6 million coordinates examined, where
+// precincts start only at multiples of 65280, that is at its first coordinate.
+void j2k_tile::find_gcd_of_precinct_size(j2k_main_header &main_header, precinct_step &out) {
+  uint64_t gx = 0, gy = 0;
+  element_siz csub;
   for (uint16_t c = 0; c < num_components; c++) {
-    for (uint8_t r = 0; r <= this->tcomp[c].get_dwt_levels(); r++) {
-      PP  = this->tcomp[c].get_precinct_size(r);
-      PPx = (PPx > PP.x) ? static_cast<uint8_t>(PP.x) : PPx;
-      PPy = (PPy > PP.y) ? static_cast<uint8_t>(PP.y) : PPy;
+    const uint8_t c_NL    = this->tcomp[c].NL;
+    const DFS_marker *dfs = this->tcomp[c].dfs_info;
+    main_header.SIZ->get_subsampling_factor(csub, c);
+    for (uint8_t r = 0; r <= c_NL; r++) {
+      const element_siz PP = this->tcomp[c].get_precinct_size(r);
+      const uint8_t hd     = dfs ? dfs->hor_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
+      const uint8_t vd     = dfs ? dfs->ver_depth[c_NL - r] : static_cast<uint8_t>(c_NL - r);
+      gx                   = gcd_u64(gx, uint64_t{csub.x} << (PP.x + hd));
+      gy                   = gcd_u64(gy, uint64_t{csub.y} << (PP.y + vd));
     }
   }
-  out.x = PPx;
-  out.y = PPy;
+  // Without a component (or a sub-sampling factor), only the tile's first coordinate.
+  out.x = (gx != 0) ? gx : uint64_t{1} << 32;
+  out.y = (gy != 0) ? gy : uint64_t{1} << 32;
 }
 
 void j2k_tile::ycbcr_to_rgb() {
