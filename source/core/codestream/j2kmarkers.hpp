@@ -181,6 +181,9 @@ class PRF_marker : public j2k_marker_io_base {
   explicit PRF_marker(j2c_src_memory &in);
   // Signalled profile number (>= 4096), or 0 if no PRF marker was present.
   uint64_t get_PRFnum() const { return PRFnum; }
+  // Sets PRFnum (>= 4096): the Pprf words hold PRFnum - 4095, the low word first, as few as hold it.
+  void set_PRFnum(uint64_t n);
+  int write(j2c_dst_memory &dst);
 };
 
 /********************************************************************************
