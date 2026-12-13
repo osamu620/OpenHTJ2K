@@ -445,6 +445,27 @@ PRF_marker::PRF_marker(j2c_src_memory &in) : j2k_marker_io_base(_PRF), PRFnum(0)
   is_set = true;
 }
 
+void PRF_marker::set_PRFnum(uint64_t n) {
+  assert(n >= 4096);
+  PRFnum     = n;
+  uint64_t v = n - 4095;
+  Pprf.clear();
+  do {
+    Pprf.push_back(static_cast<uint16_t>(v & 0xFFFF));
+    v >>= 16;
+  } while (v != 0);
+  Lmar   = static_cast<uint16_t>(2 + 2 * Pprf.size());
+  is_set = true;
+}
+
+int PRF_marker::write(j2c_dst_memory &dst) {
+  assert(is_set == true);
+  dst.put_word(code);
+  dst.put_word(Lmar);
+  for (const uint16_t v : Pprf) dst.put_word(v);
+  return EXIT_SUCCESS;
+}
+
 /********************************************************************************
  * COD_marker
  *******************************************************************************/
@@ -2082,6 +2103,10 @@ void j2k_main_header::flush(j2c_dst_memory &buf) {
   SIZ->write(buf);
   if (CAP != nullptr) {
     CAP->write(buf);
+  }
+  // PRF follows SIZ and CAP, before every other marker segment (ISO/IEC 15444-1, A.5.3).
+  if (PRF != nullptr) {
+    PRF->write(buf);
   }
   if (CPF != nullptr) {
     CPF->write(buf);
