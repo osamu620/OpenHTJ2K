@@ -294,8 +294,9 @@ if(TARGET open_htj2k_transcode)
   # A PRF marker segment declares a profile of 4096 or above, which may require an order of its own:
   # prf_part1.j2k is p0_09 with a PRF (profile 4096) after SIZ, prf_ht.j2c the HTJ2K transcode of p0_09
   # with one after CAP.  -order is refused without -drop_profile; with it the order changes, the
-  # transcoder warns, and the output has no PRF, as without -order (the transcoder writes none) and no
-  # profile in CPF or Rsiz.  The input's own order (LRCP) is no change: no refusal, no warning.
+  # transcoder warns, and the output has no PRF, as without -order (the PRF of prf_part1.j2k, with Rsiz
+  # 0, is not where 15444-1 A.5.3 allows one; that of prf_ht.j2c declares a profile of the HTJ2K
+  # codestream, not of its Part 1 codestream), and no profile in CPF or Rsiz.  The input's own order (LRCP) is no change: no refusal, no warning.
   tc_add(order_prf_refused INPUT ${_tc_data}/prf_part1.j2k MODE reject TRANS_ARGS "-order@@RPCL"
          PATTERN "PRF profile 4096.*-drop_profile")
   tc_add(order_prf_refused_ht INPUT ${_tc_data}/prf_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
@@ -326,7 +327,7 @@ if(TARGET open_htj2k_transcode)
   # CPFnum, from all its Pcpf words, less one, is a PRF profile from 4095 up.  The cpf_ files are
   # rsiz_cinema2k_ht.j2c with other Pcpf words: 1004 (CPFnum 4099), 4001 (16384), 8004 (32771) and
   # 0004 0001 (65539), each refused, with the profile named.  With -drop_profile, cpf_8004 goes to
-  # Part 1 with Rsiz 0 (a PRF profile is not restored).  prf_part2.j2k is prf_part1.j2k with Rsiz
+  # Part 1 with Rsiz 0 and no PRF.  prf_part2.j2k is prf_part1.j2k with Rsiz
   # 0x8020 (Part 2): -drop_profile drops the PRF; the output keeps 0xC020 in its Rsiz, and has no
   # CPF, as a Part 2 input without a PRF.
   foreach(_c 1004:4099 4001:16384 8004:32771 0004_0001:65539)
@@ -347,23 +348,28 @@ if(TARGET open_htj2k_transcode)
   # rsiz_part2.j2k is p0_09 with Rsiz 0x8020; rsiz_part2_ht.j2c its HTJ2K transcode (Rsiz 0xC020, no
   # CPF); rsiz_part2_ht_old_cpf.j2c the same from 0.31.0, which wrote the whole Rsiz plus one (CPF
   # 0x8021): both go back to 0x8020, and take -order without -drop_profile.  rsiz_cinema2k_ht.j2c
-  # (CPF 4) goes back to Rsiz 3; cpf_0004_0001.j2c (a PRF profile, 65539) to Rsiz 0; cpf_0000.j2c,
+  # (CPF 4) goes back to Rsiz 3; cpf_0004_0001.j2c (a PRF profile, 65539) to Rsiz 0x0FFF with a PRF
+  # (Pprf 0xF004, 65539 - 4095); cpf_0000.j2c,
   # rsiz_cinema2k_ht.j2c with Rsiz 0x4003 and a CPF of 0 (not allowed), keeps its Rsiz, 0x0003, so
   # -order is refused, and -drop_profile gives Rsiz 0.
   # A PRF profile goes into the CPF: prf_rsiz_fff.j2k is prf_part1.j2k (PRF 4096) with Rsiz 0x0FFF,
   # and gets CPF 0x1001, or 1 with -drop_profile; prf_part2.j2k (Part 2, PRF 4096) gets CPF 0x1001
-  # too, and prf_part2_ht.j2c, its HTJ2K transcode, is refused -order as PRF profile 4096.
+  # too, and prf_part2_ht.j2c, its HTJ2K transcode, is refused -order as PRF profile 4096.  An HTJ2K
+  # output has no PRF: its Rsiz declares no profile, and the CPF holds it.  On the way back the PRF
+  # is written again: prf_rsiz_fff_ht.j2c, the HTJ2K transcode of prf_rsiz_fff.j2k, goes back to Rsiz
+  # 0x0FFF with PRF 4096, prf_part2_ht.j2c to 0x8020 with PRF 4096; -drop_profile removes the PRF
+  # (and Rsiz 0x0FFF goes to 0).
   tc_order_header(cpf_part2_write ${_tc_data}/rsiz_part2.j2k "" "ff510029c020" "ff590004")
   tc_order_header(cpf_part2_restore ${_tc_data}/rsiz_part2_ht.j2c "" "ff5100298020")
   tc_order_header(cpf_part2_restore_old ${_tc_data}/rsiz_part2_ht_old_cpf.j2c "" "ff5100298020")
   tc_order_header(cpf_profile_restore ${_tc_data}/rsiz_cinema2k_ht.j2c "" "ff5100290003")
-  tc_order_header(cpf_prf_not_restored ${_tc_data}/cpf_0004_0001.j2c "" "ff5100290000")
+  tc_order_header(cpf_prf_restore_multiword ${_tc_data}/cpf_0004_0001.j2c "" "ff5100290fff;ff560004f004")
   tc_order_header(cpf_zero_not_read ${_tc_data}/cpf_0000.j2c "" "ff5100290003")
   tc_add(cpf_zero_order_refused INPUT ${_tc_data}/cpf_0000.j2c MODE reject TRANS_ARGS "-order@@RPCL"
          PATTERN "Rsiz 0x0003.*-drop_profile")
   tc_order_header(cpf_zero_order_drop ${_tc_data}/cpf_0000.j2c "-order@@RPCL@@-drop_profile"
                   "ff5100290000")
-  tc_order_header(cpf_prf_write ${_tc_data}/prf_rsiz_fff.j2k "" "ff5900041001")
+  tc_order_header(cpf_prf_write ${_tc_data}/prf_rsiz_fff.j2k "" "ff5100294000;ff5900041001" "ff560004")
   tc_order_header(cpf_prf_write_drop ${_tc_data}/prf_rsiz_fff.j2k "-order@@RPCL@@-drop_profile"
                   "ff5900040001;ff52000c00020001000504044000" "ff5600040001")
   tc_add(cpf_prf_refused INPUT ${_tc_data}/prf_rsiz_fff.j2k MODE reject TRANS_ARGS "-order@@RPCL"
@@ -371,7 +377,15 @@ if(TARGET open_htj2k_transcode)
   tc_order_header(cpf_prf_part2_write ${_tc_data}/prf_part2.j2k "" "ff510029c020;ff5900041001")
   tc_add(cpf_prf_part2_refused INPUT ${_tc_data}/prf_part2_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
          PATTERN "PRF profile 4096.*-drop_profile")
-  tc_order_header(cpf_prf_part2_restore ${_tc_data}/prf_part2_ht.j2c "" "ff5100298020")
+  tc_order_header(cpf_prf_part2_restore ${_tc_data}/prf_part2_ht.j2c "" "ff5100298020;ff5600040001")
+  tc_order_header(cpf_prf_part2_restore_drop ${_tc_data}/prf_part2_ht.j2c "-order@@RPCL@@-drop_profile"
+                  "ff5100298020" "ff560004")
+  tc_order_header(prf_restore ${_tc_data}/prf_rsiz_fff_ht.j2c "" "ff5100290fff;ff5600040001")
+  tc_order_header(prf_restore_drop ${_tc_data}/prf_rsiz_fff_ht.j2c "-order@@RPCL@@-drop_profile"
+                  "ff5100290000;ff52000c00020001000504040000" "ff560004")
+  tc_add(prf_restore_refused INPUT ${_tc_data}/prf_rsiz_fff_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "PRF profile 4096.*-drop_profile")
+  tc_add(prf_roundtrip INPUT ${_tc_data}/prf_rsiz_fff.j2k)
   tc_add(cpf_part2_order INPUT ${_tc_data}/rsiz_part2_ht_old_cpf.j2c TRANS_ARGS "-order@@RPCL")
   tc_add(cpf_part2_roundtrip INPUT ${_tc_data}/rsiz_part2.j2k)
   # A COD in a tile-part header takes the order too: marker_coc_tile_cod has a COD in the main header
