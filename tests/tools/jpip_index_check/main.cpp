@@ -9,6 +9,8 @@
 //                       main header alone, as a JPIP client holds it before any precinct
 //                       data arrives, and assert that it refuses the image as not supported
 //                       (refused) or builds the sparse codestream (ok)
+// --client-bin N        with --client-reassembly: also give it a precinct data-bin of N zero
+//                       bytes (that of the first precinct), as if the server had sent it
 //
 // Exit 0 on all assertions passing, 1 otherwise.
 #include <cstdint>
@@ -162,12 +164,15 @@ int main(int argc, char *argv[]) {
   std::vector<std::string> per_res_specs;
   std::vector<std::string> vw_specs;
   std::string client_reassembly;
+  long long client_bin = -1;
 
   for (int i = 2; i < argc; ++i) {
     if (std::strcmp(argv[i], "--total") == 0 && i + 1 < argc) {
       expected_tot = std::atoll(argv[++i]);
     } else if (std::strcmp(argv[i], "--client-reassembly") == 0 && i + 1 < argc) {
       client_reassembly = argv[++i];
+    } else if (std::strcmp(argv[i], "--client-bin") == 0 && i + 1 < argc) {
+      client_bin = std::atoll(argv[++i]);
     } else if (std::strcmp(argv[i], "--per-res") == 0 && i + 1 < argc) {
       per_res_specs.emplace_back(argv[++i]);
     } else if (std::strcmp(argv[i], "--vw") == 0 && i + 1 < argc) {
@@ -215,6 +220,10 @@ int main(int argc, char *argv[]) {
     DataBinSet set;
     set.append(kMsgClassMainHeader, 0, 0, bytes.data() + layout.soc_offset,
                layout.main_header_end - layout.soc_offset, true);
+    if (client_bin >= 0) {
+      const std::vector<uint8_t> bin(static_cast<size_t>(client_bin), 0);
+      set.append(kMsgClassPrecinct, 0, 0, bin.data(), bin.size(), true);
+    }
     std::vector<uint8_t> sparse;
     const ReassembleStatus status = reassemble_codestream_client(set, *idx, sparse);
     const bool refused            = status == ReassembleStatus::UnsupportedFeature;

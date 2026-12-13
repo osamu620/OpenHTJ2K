@@ -130,6 +130,12 @@
   codestreams whose tiles without samples were refused for their steps are now
   refused, at once, for the packets of their first tile with samples, or
   decoded. Output is unchanged.
+- JPIP client: `reassemble_codestream_client()` refuses, as not supported, a
+  codestream of several layers whose delivered data-bins it would copy into
+  more than 64 MiB. Multi-layer streams are not supported (docs/jpip.md): the
+  reassembly writes every delivered bin once for each layer, so a response of
+  60 KB declaring 65535 layers asked for 3.9 GB. A single-layer codestream gets
+  each bin once and is not limited by this.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones
