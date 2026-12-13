@@ -434,14 +434,21 @@ PRF_marker::PRF_marker(j2c_src_memory &in) : j2k_marker_io_base(_PRF), PRFnum(0)
   // Lprf = 2 + 2N; N 16-bit Pprf words follow.  PRFnum is informational only
   // (no codec processing) — see Rec. ITU-T T.800 | ISO/IEC 15444-1, A.5.3:
   //   PRFnum = 4095 + sum_{i=1..N} Pprf_i * 2^(16*(i-1)).
+  // A PRFnum past 64 bits (a word past the fourth that is not 0, or a sum past UINT64_MAX) is
+  // UINT64_MAX, as CPF_marker::get_CPFnum() gives for a CPF past 64 bits, so no other profile is
+  // read in its place.
   const size_t n  = static_cast<size_t>(Lmar - 2U) / 2U;
-  uint64_t prfnum = 4095;
+  uint64_t sum    = 0;
+  bool past64     = false;
   for (size_t i = 0; i < n; ++i) {
     const uint16_t w = get_word();
     Pprf.push_back(w);
-    if (16U * i < 64U) prfnum += static_cast<uint64_t>(w) << (16U * i);
+    if (i < 4)
+      sum |= static_cast<uint64_t>(w) << (16U * i);
+    else if (w != 0)
+      past64 = true;
   }
-  PRFnum = prfnum;
+  PRFnum = (past64 || sum > UINT64_MAX - 4095) ? UINT64_MAX : 4095 + sum;
   is_set = true;
 }
 

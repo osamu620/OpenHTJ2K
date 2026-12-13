@@ -402,6 +402,23 @@ if(TARGET open_htj2k_transcode)
   tc_add(prf_restore_refused INPUT ${_tc_data}/prf_rsiz_fff_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
          PATTERN "PRF profile 4096.*-drop_profile")
   tc_add(prf_roundtrip INPUT ${_tc_data}/prf_rsiz_fff.j2k)
+  # A PRF number past 64 bits is read as UINT64_MAX, as a CPF past 64 bits is, so no other profile is
+  # read in its place: prf_past64.j2k is prf_rsiz_fff.j2k with Pprf 0001 0000 0000 0000 0001
+  # (4096 + 2^64), prf_wrap64.j2k with Pprf f006 ffff ffff ffff (2^64 + 5), which wrapped to 4096
+  # and 5.  Both get the CPF of UINT64_MAX (0000 0000 0000 0000 0001), which goes back to Part 1 with
+  # no profile (prf_past64_ht.j2c), and -order is refused, naming a PRF profile past 64 bits.
+  tc_order_header(prf_past64_write ${_tc_data}/prf_past64.j2k "" "ff5100294000;ff59000c00000000000000000001"
+                  "ff560004")
+  tc_order_header(prf_wrap64_write ${_tc_data}/prf_wrap64.j2k "" "ff5100294000;ff59000c00000000000000000001"
+                  "ff560004")
+  tc_order_header(prf_past64_restore ${_tc_data}/prf_past64_ht.j2c "" "ff5100290000" "ff560004")
+  tc_add(prf_past64_refused INPUT ${_tc_data}/prf_past64.j2k MODE reject TRANS_ARGS "-order@@RPCL"
+         PATTERN "a PRF profile past 64 bits.*-drop_profile")
+  tc_order_warning(prf_past64_warning ${_tc_data}/prf_past64.j2k "-order@@RPCL@@-drop_profile"
+                   "WARNING: the input's profile \\(a PRF profile past 64 bits\\) was dropped"
+                   PASS_REGULAR_EXPRESSION)
+  tc_order_header(prf_past64_drop ${_tc_data}/prf_past64.j2k "-order@@RPCL@@-drop_profile" "ff5900040001"
+                  "ff560004")
   tc_add(cpf_part2_order INPUT ${_tc_data}/rsiz_part2_ht_old_cpf.j2c TRANS_ARGS "-order@@RPCL")
   tc_add(cpf_part2_roundtrip INPUT ${_tc_data}/rsiz_part2.j2k)
   # A COD in a tile-part header takes the order too: marker_coc_tile_cod has a COD in the main header

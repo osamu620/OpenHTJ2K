@@ -290,7 +290,10 @@ codestream only with that Rsiz) or with its Part 2 Rsiz. A PRF where A.5.3
 allows none (a Part 1 Rsiz other than 4095) is not carried, and the PRF of an
 HTJ2K input declares a profile of that codestream, not of its Part 1
 codestream, so it is not kept either; both are still refused by `-order`.
-With `-drop_profile` the output has no PRF.
+With `-drop_profile` the output has no PRF. A PRF number past 64 bits, which
+the transcoder cannot hold, is refused by `-order` as "a PRF profile past 64
+bits"; its HTJ2K output gets the CPF of a value past 64 bits too, which goes
+back to Part 1 as no profile.
 
 Profile 0 and Profile 1 (Rsiz 1 and 2) are general-purpose restrictions from
 ISO/IEC 15444-1 Amendment 1, now its Table A.45 (A.10; Rec. ITU-T T.800 has
@@ -469,7 +472,7 @@ opt.jph_output   = false;                      // true: a JPH file
 opt.progression  = open_htj2k::transcode_progression::input;  // or lrcp, rlcp, rpcl, pcrl, cprl
 opt.drop_profile = false;                      // true: change the order of a profiled input anyway
 uint64_t dropped = 0;
-opt.dropped_profile = &dropped;                // optional: the profile dropped (PRF number, else Rsiz), 0 if none
+opt.dropped_profile = &dropped;                // optional: the profile dropped (PRF number, UINT64_MAX past 64 bits, else Rsiz), 0 if none
 open_htj2k::transcode_stats stats;
 opt.stats        = &stats;
 

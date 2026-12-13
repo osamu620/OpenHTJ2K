@@ -34,6 +34,7 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -1031,13 +1032,20 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
     if (prog_order < 0 || cod.get_progression_order() == prog_order) return;
     if (!order_free) {
       if (!drop_profile) {
-        if (declared >= 4095)
+        if (declared >= 4095) {
+          char name[48];  // UINT64_MAX: a PRF or CPF past 64 bits
+          if (declared == UINT64_MAX)
+            std::snprintf(name, sizeof(name), "a PRF profile past 64 bits");
+          else
+            std::snprintf(name, sizeof(name), "PRF profile %llu",
+                          static_cast<unsigned long long>(declared));
           open_htj2k::detail::fail(
-              "transcoder: the input declares a profile (PRF profile %llu), which may require a "
-                  "progression order of its own; the order is not changed. Use -drop_profile (library: "
-                  "drop_profile) to change it anyway: the output then declares no profile and may not meet "
-                  "the requirements of that profile.",
-              static_cast<unsigned long long>(declared));
+              "transcoder: the input declares a profile (%s), which may require a progression order of "
+              "its own; the order is not changed. Use -drop_profile (library: drop_profile) to change it "
+              "anyway: the output then declares no profile and may not meet the requirements of that "
+              "profile.",
+              name);
+        }
         open_htj2k::detail::fail(
             "transcoder: the input declares a profile (Rsiz 0x%04X), which may require a progression "
                 "order of its own; the order is not changed. Use -drop_profile (library: drop_profile) to "

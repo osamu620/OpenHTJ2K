@@ -290,7 +290,11 @@ int main(int argc, char *argv[]) {
   ofs.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
   ofs.close();
 
-  if (dropped_profile >= 4096)
+  if (dropped_profile == UINT64_MAX)
+    std::printf(
+        "WARNING: the input's profile (a PRF profile past 64 bits) was dropped (-drop_profile): the output "
+        "declares no profile and may not meet the requirements of that profile\n");
+  else if (dropped_profile >= 4096)
     std::printf(
         "WARNING: the input's profile (PRF profile %llu) was dropped (-drop_profile): the output declares "
         "no profile and may not meet the requirements of that profile\n",
