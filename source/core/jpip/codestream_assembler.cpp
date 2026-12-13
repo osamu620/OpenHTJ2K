@@ -258,6 +258,20 @@ ReassembleStatus reassemble_codestream_client(const DataBinSet &set,
     return a.p_rc < b.p_rc;
   });
 
+  // A codestream of several layers (which v1 does not support, docs/jpip.md) gets every
+  // delivered bin once for each layer, as it is: its bytes times the layers, which the step
+  // bound above does not count.  A response of 60 KB declaring 65535 layers would ask for
+  // 3.9 GB.  Past kMaxRepeatedBytes of copies beyond the first the image is refused as not
+  // supported; a single-layer codestream has no copies, and is not limited by this.
+  constexpr uint64_t kMaxRepeatedBytes = uint64_t{1} << 26;
+  if (num_layers > 1) {
+    uint64_t delivered_bytes = 0;
+    for (const Delivered &d : delivered) delivered_bytes += d.bin->size();
+    if (delivered_bytes != 0 && delivered_bytes > kMaxRepeatedBytes / (num_layers - 1U)) {
+      return ReassembleStatus::UnsupportedFeature;
+    }
+  }
+
   std::size_t tile_begin = 0;
   for (uint32_t t = 0; t < nT; ++t) {
     std::vector<uint8_t> body;

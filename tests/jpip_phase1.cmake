@@ -175,6 +175,21 @@ add_test(NAME jpip_client_reassembly_bound
 set_tests_properties(jpip_client_reassembly_bound PROPERTIES TIMEOUT 60)
 add_test(NAME jpip_client_reassembly_header_only
          COMMAND jpip_index_check ${CONFORMANCE_DATA_DIR}/ds0_ht_01_b11.j2k --client-reassembly ok)
+# A codestream of several layers, which v1 does not support, gets every delivered data-bin once
+# for each layer: jpip_client_layer_repeats.j2c (81 bytes) declares 65535 layers over one 8 x 8
+# tile, so a bin of 2 KB would be copied to 134 MB.  Past 64 MiB of copies the image is refused;
+# a bin of one byte is rebuilt, and a single-layer codestream gets its bins once, however large.
+add_test(NAME jpip_client_reassembly_layer_repeats
+         COMMAND jpip_index_check ${_JPIP_LEVELS_DIR}/jpip_client_layer_repeats.j2c
+                 --client-reassembly refused --client-bin 2048)
+add_test(NAME jpip_client_reassembly_layer_repeats_small
+         COMMAND jpip_index_check ${_JPIP_LEVELS_DIR}/jpip_client_layer_repeats.j2c
+                 --client-reassembly ok --client-bin 1)
+add_test(NAME jpip_client_reassembly_single_layer_bin
+         COMMAND jpip_index_check ${CONFORMANCE_DATA_DIR}/ds0_ht_01_b11.j2k
+                 --client-reassembly ok --client-bin 1000000)
+set_tests_properties(jpip_client_reassembly_layer_repeats jpip_client_reassembly_layer_repeats_small
+                     jpip_client_reassembly_single_layer_bin PROPERTIES TIMEOUT 60)
 
 
 # ── Asset 1: full-resolution NASA Blue Marble (LRCP, default precincts) ──
