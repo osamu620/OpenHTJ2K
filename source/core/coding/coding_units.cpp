@@ -4586,8 +4586,11 @@ void j2k_tile::charge_structure(uint64_t bytes, const char *what, bool persisten
 
 // Tile-components a codestream may set up at least (see init_from_first_tile_part()).
 constexpr uint64_t kMaxTileComponents = uint64_t{1} << 20;
-// Steps of the packet progressions a codestream may take at least (create_tile_buf()).
-constexpr uint64_t kMinProgressionSteps = uint64_t{1} << 28;
+// Steps of the packet progressions a codestream may take at least (create_tile_buf()).  A
+// codestream refused at this budget has taken those steps first, about 0.1 s at 2^26 (2^28
+// took 0.47 s, and 18 s under the fuzzing sanitizers, whose limit is 25 s); the codestreams of
+// the conformance suite take at most 90,000 steps.
+constexpr uint64_t kMinProgressionSteps = uint64_t{1} << 26;
 // and per codestream byte
 constexpr uint64_t kProgressionStepsPerByte = 64;
 
@@ -4973,7 +4976,7 @@ void j2k_tile::check_progression_steps(j2k_main_header &main_header, const std::
     if (sat_mul(tile_steps, num_tiles) > max_steps) {
       open_htj2k::detail::fail(
           "codestream: the packet progressions of its %llu tiles would take more than %llu steps, the "
-          "larger of 2^28 and 64 per codestream byte (each tile takes at least %llu) — not supported.",
+          "larger of 2^26 and 64 per codestream byte (each tile takes at least %llu) — not supported.",
           static_cast<unsigned long long>(num_tiles), static_cast<unsigned long long>(max_steps),
           static_cast<unsigned long long>(tile_steps));
     }
@@ -5006,7 +5009,7 @@ void j2k_tile::check_write_progression_steps(j2k_main_header &main_header) {
   if (main_header.progression_steps > max_steps) {
     static const char *const names[] = {"LRCP", "RLCP", "RPCL", "PCRL", "CPRL", "PRCL"};
     open_htj2k::detail::fail(
-        "tile %u: its packets in %s would take more than %llu steps to write, the larger of 2^28 and 64 "
+        "tile %u: its packets in %s would take more than %llu steps to write, the larger of 2^26 and 64 "
         "per codestream byte — not supported.",
         static_cast<unsigned>(this->index), (progression_order < 6) ? names[progression_order] : "?",
         static_cast<unsigned long long>(max_steps));
@@ -5310,7 +5313,7 @@ void j2k_tile::create_tile_buf(j2k_main_header &main_header) {
         main_header.progression_steps = sat_add(main_header.progression_steps, steps);
         if (main_header.progression_steps > max_steps) {
           open_htj2k::detail::fail(
-              "tile %u: its packet progressions would take more than %llu steps, the larger of 2^28 and 64 "
+              "tile %u: its packet progressions would take more than %llu steps, the larger of 2^26 and 64 "
               "per codestream byte — not supported.",
               static_cast<unsigned>(this->index), static_cast<unsigned long long>(max_steps));
         }

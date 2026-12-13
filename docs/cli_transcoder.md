@@ -231,7 +231,7 @@ Writing the packets in another order takes other loops than reading them: the
 position-driven orders (RPCL, PCRL, CPRL) go over every precinct position, and
 a small header can make those positions many even when the input's own order
 is cheap to read. So the steps of each output tile's progression are counted,
-as the decoder counts the input's, against the same budget (the larger of 2^28
+as the decoder counts the input's, against the same budget (the larger of 2^26
 and 64 per codestream byte), and the transcode is refused before a packet is
 written once they pass it.
 
