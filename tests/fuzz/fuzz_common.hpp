@@ -19,6 +19,11 @@ namespace fuzz {
 const uint64_t kMaxSamples    = 1u << 22;
 const uint64_t kMaxTiles      = 1024;
 const uint16_t kMaxComponents = 64;
+// A codestream a target produced (a transcoder output, a JPIP reassembly) longer than this is
+// not decoded: from an input of at most 64 KB, its bytes are mostly empty packets the target
+// wrote for a header that declares many (a JPIP reassembly of 30 MB, 32769 layers over 51
+// tiles, took 29 s to decode under the sanitizers), and decoding them adds no coverage.
+const size_t kMaxProducedBytes = size_t{1} << 22;
 
 // The library reports warnings through the message handler: a fuzzing run wants none.
 inline void quiet(open_htj2k::message_level, const char *, void *) {}
@@ -81,7 +86,7 @@ inline bool too_large(const uint8_t *p, size_t len) {
 // Decodes a codestream a target produced (the transcoder's output, a JPIP reassembly) and
 // reads its rows.
 inline void decode_result(const uint8_t *cs, size_t len) {
-  if (len < 4 || too_many_tiles(cs, len)) return;
+  if (len < 4 || len > kMaxProducedBytes || too_many_tiles(cs, len)) return;
   try {
     open_htj2k::openhtj2k_decoder dec;
     dec.init(cs, len, 0, 1);

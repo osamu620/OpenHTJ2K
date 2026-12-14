@@ -172,6 +172,23 @@ class j2k_region {
 /********************************************************************************
  * Truncation points of a Part 1 code-block (the transcoder's quality layers)
  *******************************************************************************/
+// A resolution r of component c that has precincts (j2k_tile::resolutions_with_precincts()).
+struct resolution_ref {
+  uint8_t r;
+  uint16_t c;
+};
+
+// A precinct that a position-driven progression (RPCL, PCRL, CPRL, PRCL) finds: the
+// reference-grid coordinates where it finds it, and its index p in resolution r of component c
+// (j2k_tile::precincts_in_position_order()).
+struct precinct_visit {
+  uint32_t y;
+  uint32_t x;
+  uint32_t p;
+  uint16_t c;
+  uint8_t r;
+};
+
 // A truncation point of a Part 1 (EBCOT) code-block: the end of one coding pass.  Cut
 // there, the code-block keeps the first `keep` bytes of its codeword segments and ends
 // the last one with the tail_len bytes in tail, which terminate it at that pass;
@@ -1043,8 +1060,13 @@ class j2k_tile : public j2k_tile_base {
   // Bytes of persistent state charged for this tile, and of all its state.
   uint64_t structure_bytes_ = 0;
   uint64_t charged_bytes_   = 0;
-  // function to retrieve greatest common divisor of precinct size among resolution levels
-  void find_gcd_of_precinct_size(element_siz &out);
+  // The resolutions [RS, RE) of components [CS, CE) that have precincts (see the definition).
+  void resolutions_with_precincts(uint8_t RS, uint8_t RE, uint16_t CS, uint16_t CE,
+                                  std::vector<resolution_ref> &out);
+  // The precincts of components [CS, CE) and resolutions [RS, RE), in the order of the
+  // position-driven progression PO (see the definition).
+  void precincts_in_position_order(j2k_main_header &main_header, uint8_t PO, uint8_t RS, uint8_t RE,
+                                   uint16_t CS, uint16_t CE, std::vector<precinct_visit> &out);
   // Whether the tile is small enough to set up and decode without the thread pool.
   OPENHTJ2K_NODISCARD bool decode_inline() const;
 

@@ -50,10 +50,12 @@
 namespace open_htj2k {
 namespace {
 
+#ifdef OPENHTJ2K_THREAD
 // A tile whose tile-parts hold fewer bytes than this is transcoded on the calling thread only.  Measured
 // on 2 cores with tiles of 64 x 64 to 256 x 256 at 0.5 to 4 bits per sample: the pool lost up to 5 times
 // below about 8 KB per tile and won by 10 to 40% above it.
 constexpr uint64_t kInlineTileBytes = 8192;
+#endif
 
 // Bits 0-4 of Ccap15 for a magnitude bound B (ISO/IEC 15444-15, A.3.7); see encoder.cpp.
 uint16_t magb_field(int32_t bound) {
@@ -1169,6 +1171,8 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   // transcodes on this thread and does not start or stop the pool's threads.
   std::unique_ptr<ThreadPoolLease> pool_lease;
   ThreadPool *pool = nullptr;
+#else
+  (void)num_threads;  // without the thread pool, every tile is transcoded on this thread
 #endif
   for (uint32_t i = 0; i < num_tiles; ++i) {
     if (!present[i]) continue;

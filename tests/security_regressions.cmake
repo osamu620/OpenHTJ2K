@@ -668,7 +668,7 @@ _sec_rejects(security_line_buffers_budget security_line_buffers_budget.j2c
 # Set-up work sized by header values: 9361 progression order changes in the main header,
 # each replayed over the packets of every one of 65535 tiles (65 KB; 30 s), and 16384
 # components in 65535 tiles without data (49 KB; minutes).  The decoder bounds the
-# progression steps by the larger of 2^28 and 64 per codestream byte, and the
+# progression steps by the larger of 2^26 and 64 per codestream byte, and the
 # tile-components set up by the larger of 2^20 and one per codestream byte.
 _sec_rejects(security_poc_steps_budget security_poc_steps_budget.j2c
              "the packet progressions of its 65535 tiles would take more than .* not supported" mt)
@@ -699,12 +699,32 @@ endforeach()
 # samples, and 65535 layers (12 KB each).  The first has a POC change over resolutions 0-254
 # (65535 x 255 x 4096 loop steps a tile, 86 s before a check refused the fourth tile), the
 # second none, with the 65535 layers of its COD progression; its tile-parts carry the COD
-# again, so that the check before the tiles are set up leaves them out.  The steps now count
-# those loops, with the resolutions limited to those the components have.
+# again, so that the check before the tiles are set up leaves them out.  The steps then counted
+# those loops, with the resolutions limited to those the components have, and refused both
+# files.  The layer-driven progressions now go over the resolutions that have precincts alone,
+# so the three tiles without samples take one pass each, and the decoder refuses the fourth for
+# its 65535 layers of packets.
 _sec_rejects(security_progression_loops_poc security_progression_loops_poc.j2c
-             "the packet progressions of its 4 tiles would take more than .* not supported" mt)
+             "tile 3 declares [0-9]+ packets \\(65535 layers\\), more than the codestream can hold" mt)
 _sec_rejects(security_progression_loops_cod security_progression_loops_cod.j2c
-             "tile 0: its packet progressions would take more than .* not supported" mt)
+             "tile 3 declares [0-9]+ packets \\(65535 layers\\), more than the codestream can hold" mt)
+# The next file (3.8 KB) has 64 components sub-sampled by 255 x 1 in tiles of one column from
+# x = 1, so that 254 tiles have no samples and the last one sample of each component, with 32
+# levels and 400 layers in LRCP.  Going over every resolution of every component for each
+# layer, its tiles without samples took 2.2 million steps each, and the decoder refused it at
+# the 77th tile; it now decodes, with its 845 thousand packets, in 0.04 s.
+foreach(_t 1 4)
+  _sec_decode_discard(security_layers_empty_tiles_t${_t} security_layers_empty_tiles.j2c ${_t})
+endforeach()
+# A codestream refused at the budget has taken its steps first.  The next file (32 KB, from
+# the fuzzer) is security_poc_steps_tile_cod.j2c with 32 decomposition levels in the COD of
+# the tile-parts and 31 tiles without tile-parts: those take the 4000 main-header changes
+# over 33 resolutions of 32 components, about 8.4 million steps a tile.  With the floor of
+# 2^28 it was refused at the 31st tile, after 0.47 s (18 s under the fuzzing sanitizers,
+# whose limit is 25 s); with the floor of 2^26 the check before the tiles are set up refuses
+# it at once (at least 2.2 million steps a tile).
+_sec_rejects(security_poc_steps_floor security_poc_steps_floor.j2c
+             "would take more than 67108864 steps, the larger of 2\\^26" mt)
 
 # Packet-header work sized by header values: 2048 x 2048 in 4 x 4 code-blocks (262144 of
 # them, in one precinct) and 4096 layers, each packet one byte that says "not empty, no

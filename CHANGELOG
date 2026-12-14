@@ -99,6 +99,61 @@
   instance's tasks they waited for those, and a worker that slept through its
   wake-up could have left them waiting for good (glibc before 2.41 can lose a
   condition-variable signal, sourceware bug 25847). Output is unchanged.
+- Decoder, encoder and transcoder: the position-driven progression orders
+  (RPCL, PCRL, CPRL, and PRCL of Part 2) step through the reference grid by the
+  greatest common divisor of the sizes, on that grid, of every resolution's
+  precincts: each precinct size scaled by the component's sub-sampling factor
+  and by 2 for each decomposition level below the resolution. They stepped by
+  the smallest precinct size alone, so a component with large sub-sampling
+  factors and 1 x 1 precincts at resolution 0 had every coordinate of its tiles
+  examined. A 127-byte codestream of one 65280 x 255 tile whose component is
+  sub-sampled by 255, with 8 levels, took 555 ms to transcode to RPCL and 585 ms
+  to decode in RPCL on a Ryzen 9 9950X, and over 25 s under the fuzzing
+  sanitizers; it now takes 0.7 ms and 3 ms. A codestream of one 65280 x 65280 tile with the same
+  component, which `open_htj2k_transcode -order RPCL` (or PCRL or CPRL) refused
+  as taking too many steps, is now transcoded. Output is unchanged, and an
+  ordinary RPCL decode or encode runs about 1% fewer instructions.
+- Decoder and transcoder: the budget of packet progression steps is the larger
+  of 2^26 steps and 64 per codestream byte, where it was 2^28 and 64 per byte.
+  A codestream refused at the budget has first taken the steps it allows: on a
+  Ryzen 9 9950X up to 0.13 s instead of 0.5 s, and under the fuzzing
+  sanitizers about 2 s instead of 8 s or more. A 32 KB codestream from the
+  fuzzer, 100 tiles of one sample with 4000 progression order changes in its
+  main header, was refused after 0.47 s (18 s in a fuzzing run, whose limit is
+  25 s) and is now refused before any tile is set up. The conformance
+  codestreams take at most 90,000 steps.
+- Decoder, encoder and transcoder: the position-driven progression orders
+  (RPCL, PCRL, CPRL, and PRCL of Part 2) now go over the list of the precincts
+  that exist, sorted in the order of the progression, instead of over
+  coordinates of the tile. Components with sub-sampling factors without a
+  common divisor (192 to 255, say) made every coordinate one to examine: 4
+  tiles of 700 x 700 took 0.5 s on a Ryzen 9 9950X to decode in RPCL, PCRL or
+  CPRL, or to transcode into those orders, with the budget of 2^28 steps, and
+  are refused after 0.1 s with that of 2^26 (above); they now decode and
+  transcode in under 20 ms. The steps these orders count against the decoder's budget are now the
+  precincts of each progression change, not its precinct positions, so a
+  codestream that `open_htj2k_transcode -order RPCL` (or PCRL or CPRL) refused
+  as taking too many steps to write, `order_steps_2c.j2k` in the tests, now
+  transcodes. Output is unchanged.
+- Decoder, encoder and transcoder: the layer-driven progression orders (LRCP,
+  RLCP) now go over the resolutions that have precincts alone, once for each
+  layer, instead of over every resolution of every component. A tile-component
+  without samples has no precincts, and those loops made it cost its
+  resolutions times the layers: 254 tiles of one column without samples in 64
+  components, with 400 layers, were refused for taking too many steps, and now
+  decode in 0.04 s on a Ryzen 9 9950X. Under the fuzzing sanitizers, a 3.9 KB
+  codestream of that kind that transcode_fuzzer transcodes, decodes,
+  transcodes back and decodes took 21 s and now takes 4.5 s. The steps these
+  orders count are now the layers times the resolutions with precincts, so
+  codestreams whose tiles without samples were refused for their steps are now
+  refused, at once, for the packets of their first tile with samples, or
+  decoded. Output is unchanged.
+- JPIP client: `reassemble_codestream_client()` refuses, as not supported, a
+  codestream of several layers whose delivered data-bins it would copy into
+  more than 64 MiB. Multi-layer streams are not supported (docs/jpip.md): the
+  reassembly writes every delivered bin once for each layer, so a response of
+  60 KB declaring 65535 layers asked for 3.9 GB. A single-layer codestream gets
+  each bin once and is not limited by this.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones
