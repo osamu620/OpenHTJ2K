@@ -246,6 +246,60 @@ inline void finalize_f32_to_u16(const float *src, uint16_t *dst, uint32_t width,
     vst1q_u16(dst + x, vcombine_u16(vqmovun_s32(a), vqmovun_s32(b)));
     vst1q_u16(dst + x + 8, vcombine_u16(vqmovun_s32(c), vqmovun_s32(d)));
   }
+#elif defined(OPENHTJ2K_TRY_AVX2) && defined(__AVX2__)
+  // The scalar tail stores the low 16 bits of the clamped value (a cast), so the
+  // vector forms keep exactly those bits: masked to 0..65535, the unsigned pack
+  // cannot saturate.
+  const __m256 vsc    = _mm256_set1_ps(scale);
+  const __m256 vhalf  = _mm256_set1_ps(0.5f);
+  const __m256i vdc   = _mm256_set1_epi32(dc);
+  const __m256i vmx   = _mm256_set1_epi32(maxval);
+  const __m256i vmn   = _mm256_set1_epi32(minval);
+  const __m256i vlo16 = _mm256_set1_epi32(0xFFFF);
+  for (; x + 16 <= width; x += 16) {
+    __m256i v0 = finalize_round_avx2(_mm256_loadu_ps(src + x), vsc, vhalf);
+    __m256i v1 = finalize_round_avx2(_mm256_loadu_ps(src + x + 8), vsc, vhalf);
+    v0         = _mm256_min_epi32(_mm256_max_epi32(_mm256_add_epi32(v0, vdc), vmn), vmx);
+    v1         = _mm256_min_epi32(_mm256_max_epi32(_mm256_add_epi32(v1, vdc), vmn), vmx);
+    // packus_epi32 is lane-local; permute to get contiguous order.
+    const __m256i p16 = _mm256_permute4x64_epi64(
+        _mm256_packus_epi32(_mm256_and_si256(v0, vlo16), _mm256_and_si256(v1, vlo16)), 0xD8);
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + x), p16);
+  }
+#elif defined(OPENHTJ2K_ENABLE_WASM_SIMD)
+  const v128_t vsc   = wasm_f32x4_splat(scale);
+  const v128_t vhalf = wasm_f32x4_splat(0.5f);
+  const v128_t vdc   = wasm_i32x4_splat(dc);
+  const v128_t vmx   = wasm_i32x4_splat(maxval);
+  const v128_t vmn   = wasm_i32x4_splat(minval);
+  const v128_t vlo16 = wasm_i32x4_splat(0xFFFF);
+  for (; x + 8 <= width; x += 8) {
+    v128_t v0 = finalize_round_wasm(wasm_v128_load(src + x), vsc, vhalf);
+    v128_t v1 = finalize_round_wasm(wasm_v128_load(src + x + 4), vsc, vhalf);
+    v0        = wasm_i32x4_min(wasm_i32x4_max(wasm_i32x4_add(v0, vdc), vmn), vmx);
+    v1        = wasm_i32x4_min(wasm_i32x4_max(wasm_i32x4_add(v1, vdc), vmn), vmx);
+    wasm_v128_store(dst + x, wasm_u16x8_narrow_i32x4(wasm_v128_and(v0, vlo16), wasm_v128_and(v1, vlo16)));
+  }
+#elif defined(OPENHTJ2K_ENABLE_SSE2)
+  // SSE2 has only the signed pack: bias the low 16 bits into int16 range, pack
+  // (which then cannot saturate) and flip the bias back.
+  const __m128 vsc    = _mm_set1_ps(scale);
+  const __m128 vhalf  = _mm_set1_ps(0.5f);
+  const __m128i vdc   = _mm_set1_epi32(dc);
+  const __m128i vmx   = _mm_set1_epi32(maxval);
+  const __m128i vmn   = _mm_set1_epi32(minval);
+  const __m128i vlo16 = _mm_set1_epi32(0xFFFF);
+  const __m128i vb32  = _mm_set1_epi32(0x8000);
+  const __m128i vb16  = _mm_set1_epi16(static_cast<int16_t>(0x8000));
+  for (; x + 8 <= width; x += 8) {
+    __m128i v0 = finalize_round_sse2(_mm_loadu_ps(src + x), vsc, vhalf);
+    __m128i v1 = finalize_round_sse2(_mm_loadu_ps(src + x + 4), vsc, vhalf);
+    v0         = clamp_epi32_sse2(_mm_add_epi32(v0, vdc), vmn, vmx);
+    v1         = clamp_epi32_sse2(_mm_add_epi32(v1, vdc), vmn, vmx);
+    v0         = _mm_sub_epi32(_mm_and_si128(v0, vlo16), vb32);
+    v1         = _mm_sub_epi32(_mm_and_si128(v1, vlo16), vb32);
+    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + x), _mm_xor_si128(_mm_packs_epi32(v0, v1), vb16));
+  }
 #endif
 
   // Scalar tail (and the whole row on non-SIMD builds).
