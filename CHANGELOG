@@ -61,6 +61,19 @@
   faster on the Ryzen 9 9950X and about 4% slower on the Core i9-13900H. The
   transcoder still uses the number of threads it is given: its code-block loop
   gains from both hardware threads of a core. Output is unchanged.
+- Decoder: `invoke_line_based_direct()` writes 16-bit planes faster on x86-64
+  and in WebAssembly. Its last step, which rounds each sample, adds the DC
+  offset, clamps it and stores it in a 16-bit plane (for samples of more than
+  8 bits), had a vector form for ARM NEON only and ran one sample at a time
+  elsewhere, on the thread that bounds the decode. It now has AVX2, SSE2 and
+  WebAssembly SIMD forms, which give the same output as the scalar code.
+  `open_htj2k_rtp_recv` takes this path to display a stream of more than 8
+  bits. On a Ryzen 9 9950X, a 3840 x 2160 10-bit 4:2:2 frame (9/7, 1.3 bpp)
+  decodes to 16-bit planes in 7.2 ms instead of 20.0 ms with 4 threads (in
+  6.2 ms instead of 19.0 ms with 8), as fast as to 8-bit planes and well
+  inside the 16.7 ms a frame of a 59.94 fps stream allows; in a portable
+  x86-64 build (`OPENHTJ2K_TARGET_CPU=generic`), in 15.5 ms instead of
+  34.1 ms. Output is unchanged.
 
 ## Fixed
 - RTP receiver (`open_htj2k_rtp_recv`): with `--no-vsync` and the frame pacer
