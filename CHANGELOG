@@ -124,6 +124,20 @@
   instance's tasks they waited for those, and a worker that slept through its
   wake-up could have left them waiting for good (glibc before 2.41 can lose a
   condition-variable signal, sourceware bug 25847). Output is unchanged.
+- RTP receiver (`open_htj2k_rtp_recv`): a stream whose components have fewer
+  than 8 bits showed too dark, or black. The receiver writes such a component
+  to an 8-bit plane as it is, but the shaders took every 8-bit plane to span
+  the full range, so the white of a 7-bit stream (127) showed as 127 of 255.
+  With `--threading off`, the plane was written with a right shift of the
+  depth minus 8, which is negative for these components: x86-64 builds with
+  AVX2 wrote 0 for every sample, a black picture, and NEON builds shifted the
+  samples left. Such a plane is now written with no shift, and the shaders of
+  both renderers (OpenGL and Metal) scale it to the full range from the
+  component's depth, as they already did for 16-bit planes. The CPU color
+  path (`--color-path cpu`), whose conversions take 8 to 16 bits, scales these
+  components to 8 bits first. The new `rtp_recv_sample_scale` test checks the
+  scaling, and compares the vector forms of the plane writer with its scalar
+  form.
 - Decoder, encoder and transcoder: the position-driven progression orders
   (RPCL, PCRL, CPRL, and PRCL of Part 2) step through the reference grid by the
   greatest common divisor of the sizes, on that grid, of every resolution's

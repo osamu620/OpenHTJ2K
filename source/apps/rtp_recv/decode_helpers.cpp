@@ -18,6 +18,7 @@
 #include "frame_pipeline.hpp"
 #include "gl_renderer.hpp"
 #include "planar_shift.hpp"
+#include "sample_scale.hpp"
 #include "ycbcr_rgb.hpp"
 
 namespace open_htj2k::rtp_recv {
@@ -171,6 +172,7 @@ bool decode_to_rgb_buffer(open_htj2k::openhtj2k_decoder& decoder,
     static thread_local std::vector<uint32_t> heights;
     static thread_local std::vector<uint8_t>  depths;
     static thread_local std::vector<bool>     signeds;
+    static thread_local std::vector<int32_t>  scaled[3];
     decoder.invoke_line_based_stream_reuse(
         [&](uint32_t y, int32_t* const* rows, uint16_t nc) {
           if (y == 0) {
@@ -196,18 +198,36 @@ bool decode_to_rgb_buffer(open_htj2k::openhtj2k_decoder& decoder,
           if (y0 == UINT32_MAX || y0 < next_y0) return;
           next_y0          = y0 + 1;
           uint8_t* out_row = out_rgb.data() + static_cast<size_t>(y0) * out_w * 3;
+          // The conversions below take samples of 8 to 16 bits: the components of a stream
+          // of fewer than 8 bits are scaled to 8 bits first.
+          const int32_t* r0 = rows[0];
+          const int32_t* r1 = nc >= 3 ? rows[1] : nullptr;
+          const int32_t* r2 = nc >= 3 ? rows[2] : nullptr;
+          uint8_t depth     = depth0;
+          if (depth0 < 8) {
+            const uint16_t n = nc >= 3 ? 3 : 1;
+            for (uint16_t c = 0; c < n; ++c) {
+              scaled[c].resize(widths[c]);
+              scale_row_to_8bit(rows[c], scaled[c].data(), widths[c], depths[c]);
+            }
+            r0 = scaled[0].data();
+            if (nc >= 3) {
+              r1 = scaled[1].data();
+              r2 = scaled[2].data();
+            }
+            depth = 8;
+          }
           if (nc >= 3 && !components_are_rgb && coeffs != nullptr) {
-            ycbcr_row_to_rgb8(rows[0], rows[1], rows[2], out_row, out_w, cb_stride_ratio,
-                              cr_stride_ratio, *coeffs, depth0,
+            ycbcr_row_to_rgb8(r0, r1, r2, out_row, out_w, cb_stride_ratio, cr_stride_ratio, *coeffs, depth,
                               /*is_signed=*/signeds[0]);
           } else if (nc >= 3 && components_are_rgb) {
-            rgb_row_to_rgb8(rows[0], rows[1], rows[2], out_row, out_w, depth0);
+            rgb_row_to_rgb8(r0, r1, r2, out_row, out_w, depth);
           } else if (nc == 1) {
             // Grayscale: replicate Y into R/G/B.
-            const int32_t shift  = static_cast<int32_t>(depth0) - 8;
-            const int32_t maxval = (1 << depth0) - 1;
+            const int32_t shift  = plane_u8_shift(depth);
+            const int32_t maxval = (1 << depth) - 1;
             for (uint32_t x = 0; x < out_w; ++x) {
-              int32_t v = rows[0][x];
+              int32_t v = r0[x];
               if (v < 0) v = 0;
               if (v > maxval) v = maxval;
               const uint8_t v8   = static_cast<uint8_t>(shift > 0 ? (v >> shift) : v);
@@ -340,7 +360,7 @@ bool decode_to_planar_buffers(open_htj2k::openhtj2k_decoder& decoder, bool compo
               clamp_i32_plane_to_u16(rows[0], df.plane_y_16.data() + static_cast<size_t>(yl) * luma_w,
                                      luma_w, maxval_y);
             } else {
-              const int32_t shift_y = static_cast<int32_t>(depth_y) - 8;
+              const int32_t shift_y = plane_u8_shift(depth_y);
               shift_i32_plane_to_u8(rows[0], df.plane_y.data() + static_cast<size_t>(yl) * luma_w, luma_w,
                                     shift_y, maxval_y);
             }
@@ -363,7 +383,7 @@ bool decode_to_planar_buffers(open_htj2k::openhtj2k_decoder& decoder, bool compo
                                        chroma_w_0, maxval_c);
               }
             } else {
-              const int32_t shift_c = static_cast<int32_t>(depth_c) - 8;
+              const int32_t shift_c = plane_u8_shift(depth_c);
               if (ycb < chroma_h_0) {
                 shift_i32_plane_to_u8(rows[1], df.plane_cb.data() + static_cast<size_t>(ycb) * chroma_w_0,
                                       chroma_w_0, shift_c, maxval_c);
@@ -488,7 +508,7 @@ bool decode_to_planar_buffers_direct(open_htj2k::openhtj2k_decoder& decoder,
       else
         d.base = df.plane_cr_16.data();
     } else {
-      d.depth_shift = static_cast<int32_t>(bd) - 8;
+      d.depth_shift = plane_u8_shift(bd);
       if (c == 0)
         d.base = df.plane_y.data();
       else if (c == 1)
@@ -551,12 +571,10 @@ bool decode_and_present(const AssembledFrame& frame, const CliOptions& opts, boo
             pipeline);
       } else {
         renderer->upload_planar_and_draw(
-            planar_scratch.plane_y.data(), planar_scratch.plane_cb.data(),
-            planar_scratch.plane_cr.data(), static_cast<int>(planar_scratch.width),
-            static_cast<int>(planar_scratch.height),
-            static_cast<int>(planar_scratch.chroma_width),
-            static_cast<int>(planar_scratch.chroma_height), coeffs, components_are_rgb,
-            pipeline);
+            planar_scratch.plane_y.data(), planar_scratch.plane_cb.data(), planar_scratch.plane_cr.data(),
+            static_cast<int>(planar_scratch.width), static_cast<int>(planar_scratch.height),
+            static_cast<int>(planar_scratch.chroma_width), static_cast<int>(planar_scratch.chroma_height),
+            static_cast<int>(planar_scratch.bit_depth), coeffs, components_are_rgb, pipeline);
       }
     }
   } else {

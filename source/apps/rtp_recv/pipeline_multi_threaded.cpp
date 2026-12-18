@@ -25,6 +25,7 @@
 #include "renderer.hpp"
 #include "rfc9828_parser.hpp"
 #include "rtp_socket.hpp"
+#include "sample_scale.hpp"
 
 namespace open_htj2k::rtp_recv {
 
@@ -237,7 +238,7 @@ void decode_thread_main(const CliOptions& opts, ReceiverState& st) {
             d.dc          = is_s ? 0 : (1 << (bd - 1));
             d.maxval      = is_s ? (1 << (bd - 1)) - 1 : (1 << bd) - 1;
             d.minval      = is_s ? -(1 << (bd - 1)) : 0;
-            d.depth_shift = use_16 ? 0 : (static_cast<int32_t>(bd) - 8);
+            d.depth_shift = use_16 ? 0 : plane_u8_shift(bd);
             d.is_16bit    = use_16;
             d.base        = (c == 0) ? pp.y : (c == 1) ? pp.cb : pp.cr;
           }
@@ -461,10 +462,10 @@ int run_receiver_threaded(const CliOptions& opts) {
             df->components_are_rgb, df->pipeline);
       } else {
         renderer_ptr->upload_planar_and_draw(
-            df->plane_y.data(), df->plane_cb.data(), df->plane_cr.data(),
-            static_cast<int>(df->width), static_cast<int>(df->height),
-            static_cast<int>(df->chroma_width), static_cast<int>(df->chroma_height),
-            df->shader_coeffs, df->components_are_rgb, df->pipeline);
+            df->plane_y.data(), df->plane_cb.data(), df->plane_cr.data(), static_cast<int>(df->width),
+            static_cast<int>(df->height), static_cast<int>(df->chroma_width),
+            static_cast<int>(df->chroma_height), static_cast<int>(df->bit_depth), df->shader_coeffs,
+            df->components_are_rgb, df->pipeline);
       }
       if (pacer_active) pacer.presented(Clock::now());
     } else if (!df.has_value()) {

@@ -203,3 +203,8 @@ target_link_libraries(jpip_precinct_check PUBLIC open_htj2k PRIVATE openhtj2k_in
 add_executable(jpip_assembler_check)
 add_subdirectory(tests/tools/jpip_assembler_check)
 target_link_libraries(jpip_assembler_check PUBLIC open_htj2k PRIVATE openhtj2k_internal)
+
+# rtp_sample_scale_check: the RTP receiver's display scaling of components of 1 to 16 bits
+# (shader factors, the CPU path's 8-bit scaling, the 8-bit plane shift); no library dependency
+add_executable(rtp_sample_scale_check)
+add_subdirectory(tests/tools/rtp_sample_scale_check)

@@ -53,8 +53,10 @@ class MetalRenderer {
 
   void upload_and_draw(const uint8_t* rgb, int w, int h);
 
-  void upload_planar_and_draw(const uint8_t* y_plane, const uint8_t* cb_plane,
-                              const uint8_t* cr_plane, int w_y, int h_y, int w_c, int h_c,
+  // `bit_depth` is the source luma depth: a source of fewer than 8 bits is scaled up in
+  // the shader (plane_norm_scale()).
+  void upload_planar_and_draw(const uint8_t* y_plane, const uint8_t* cb_plane, const uint8_t* cr_plane,
+                              int w_y, int h_y, int w_c, int h_c, int bit_depth,
                               const ycbcr_coefficients* coeffs, bool components_are_rgb,
                               const ColorPipelineParams& pipeline);
 

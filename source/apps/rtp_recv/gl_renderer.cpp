@@ -6,6 +6,7 @@
 #include "gl_renderer.hpp"
 #include "color_pipeline.hpp"
 #include "gl_loader.hpp"
+#include "sample_scale.hpp"
 #include "ycbcr_rgb.hpp"
 
 #include <GLFW/glfw3.h>
@@ -747,9 +748,7 @@ void GlRenderer::draw_acquired_planes(int ring_index, int w_y, int h_y, int w_c,
   slot.fence = gl::FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   slot.state.store(kSlotAwaitFence, std::memory_order_release);
 
-  const float k = (bpp == 2 && bit_depth >= 9 && bit_depth <= 16)
-                      ? 65535.0f / static_cast<float>((1 << bit_depth) - 1)
-                      : 1.0f;
+  const float k             = plane_norm_scale(bpp, bit_depth);  // sample_scale.hpp
   const float norm_scale[3] = {k, k, k};
   if (components_are_rgb)
     draw_planar_rgb_program(w_y, h_y, norm_scale, pipeline);
@@ -885,10 +884,9 @@ void GlRenderer::destroy_ring() {
 }
 
 void GlRenderer::upload_planar_and_draw(const uint8_t* y_plane, const uint8_t* cb_plane,
-                                        const uint8_t* cr_plane, int w_y, int h_y, int w_c,
-                                        int h_c, const ycbcr_coefficients* coeffs,
-                                        bool components_are_rgb,
-                                        const ColorPipelineParams& pipeline) {
+                                        const uint8_t* cr_plane, int w_y, int h_y, int w_c, int h_c,
+                                        int bit_depth, const ycbcr_coefficients* coeffs,
+                                        bool components_are_rgb, const ColorPipelineParams& pipeline) {
   if (!window_ || w_y <= 0 || h_y <= 0 || w_c <= 0 || h_c <= 0) return;
 
   if (!ensure_planar_textures(w_y, h_y, w_c, h_c, /*bpp=*/1)) return;
@@ -896,9 +894,10 @@ void GlRenderer::upload_planar_and_draw(const uint8_t* y_plane, const uint8_t* c
   upload_planar_textures(y_plane, cb_plane, cr_plane, w_y, h_y, w_c, h_c,
                          GL_UNSIGNED_BYTE, /*bpp=*/1);
 
-  // 8-bit source: the texture value already lives in the sample's native
-  // [0, 1] range, so uNormScale is the identity.
-  const float norm_scale[3] = {1.0f, 1.0f, 1.0f};
+  // An 8-bit plane of a source of 8 bits or more spans [0, 1] already (identity); one of
+  // fewer than 8 bits holds samples of up to 2^depth - 1 (sample_scale.hpp).
+  const float k             = plane_norm_scale(1, bit_depth);
+  const float norm_scale[3] = {k, k, k};
   if (components_are_rgb)
     draw_planar_rgb_program(w_y, h_y, norm_scale, pipeline);
   else
@@ -922,8 +921,7 @@ void GlRenderer::upload_planar_16_and_draw(const uint16_t* y_plane, const uint16
   // GL_R16 reads back as (sample / 65535).  Multiply by this factor in the
   // shader to restore the sample's native [0, 1] range so the bias/scale/
   // matrix math is depth-agnostic.
-  const float native_max    = static_cast<float>((1 << bit_depth) - 1);
-  const float k             = 65535.0f / native_max;
+  const float k             = plane_norm_scale(2, bit_depth);  // sample_scale.hpp
   const float norm_scale[3] = {k, k, k};
   if (components_are_rgb)
     draw_planar_rgb_program(w_y, h_y, norm_scale, pipeline);
