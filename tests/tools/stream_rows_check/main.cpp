@@ -8,7 +8,8 @@
 // get_stream_component_row(c, y) of component c, equal to the reference row, the same
 // row while it spans several output rows, zeros where no row of the component covers
 // the output row, and every component row covering the window is delivered.
-// Usage: stream_rows_check <input> [-reduce N] [-threads N]
+// Usage: stream_rows_check <input> [-reduce N] [-threads N] [-direct]
+// -direct checks invoke_line_based_direct() only.
 // Prints PASS and exits 0, or prints what differs (or the decoder's error) and exits 1.
 #include <algorithm>
 #include <cstdint>
@@ -261,17 +262,20 @@ void direct(const Image &ref, bool reuse) {
 
 int main(int argc, char *argv[]) {
   std::string infile;
+  bool direct_only = false;
   for (int i = 1; i < argc; ++i) {
     if (strcmp(argv[i], "-reduce") == 0 && i + 1 < argc) {
       reduce_NL = static_cast<uint8_t>(atoi(argv[++i]));
     } else if (strcmp(argv[i], "-threads") == 0 && i + 1 < argc) {
       threads = static_cast<uint32_t>(atoi(argv[++i]));
+    } else if (strcmp(argv[i], "-direct") == 0) {
+      direct_only = true;
     } else {
       infile = argv[i];
     }
   }
   if (infile.empty()) {
-    printf("Usage: stream_rows_check <input> [-reduce N] [-threads N]\n");
+    printf("Usage: stream_rows_check <input> [-reduce N] [-threads N] [-direct]\n");
     return 1;
   }
   FILE *f = fopen(infile.c_str(), "rb");
@@ -301,6 +305,14 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+  if (direct_only) {
+    direct(ref, false);
+    direct(ref, true);
+    if (failures != 0) return 1;
+    printf("PASS: %s (invoke_line_based_direct only, %zu components, reduce %u, %u threads)\n",
+           infile.c_str(), ref.plane.size(), reduce_NL, threads);
+    return 0;
+  }
   stream(ref, false, 0, UINT32_MAX, 0, UINT32_MAX, "stream");
   stream(ref, true, 0, UINT32_MAX, 0, UINT32_MAX, "reuse");
   direct(ref, false);
