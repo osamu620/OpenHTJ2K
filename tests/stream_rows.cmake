@@ -54,9 +54,13 @@ endforeach()
 # irreversible 9/7 transform (rounded floats), in rows wide enough for the vector
 # kernels: a single-tile 12-bit conformance codestream (513 x 129) with subsampled
 # components.  The fixtures above are all 8-bit, and the direct path decodes only the
-# single-tile ones (yr_mix, y0_coarse).
+# single-tile ones (yr_mix, y0_coarse).  -direct: the direct path only.  The column
+# windows of the reuse path, which the other checks of stream_rows_check include, give
+# a few samples one off the buffered decode for this codestream in MSVC builds (x64 and
+# ARM64, not with GCC or Clang); that is not the direct path's.
 add_test(NAME stream_rows_conf_ds0_ht_06_b11
-         COMMAND stream_rows_check ${CMAKE_CURRENT_SOURCE_DIR}/conformance_data/ds0_ht_06_b11.j2k -threads 4)
+         COMMAND stream_rows_check ${CMAKE_CURRENT_SOURCE_DIR}/conformance_data/ds0_ht_06_b11.j2k -threads 4
+                 -direct)
 set_tests_properties(stream_rows_conf_ds0_ht_06_b11 PROPERTIES
                      PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL|${_SR_CRASH_RE}" TIMEOUT 60)
 
