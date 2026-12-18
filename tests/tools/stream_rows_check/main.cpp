@@ -1,13 +1,14 @@
 // stream_rows_check: the rows of the streaming entry points against the buffered decode.
 // Decodes the input with invoke_line_based() as the reference, then with
 // invoke_line_based_stream(), invoke_line_based_stream_reuse() (two frames),
-// invoke_line_based_direct() (with and without reuse, components of up to 16 bits,
-// unsigned) and with set_row_range() / set_row_limit() / set_col_range() windows, and
-// checks the row layout documented in decoder.hpp: the callback runs for output rows
-// 0 .. get_stream_row_count() - 1 in order (those of the window), row_ptrs[c] holds row
-// get_stream_component_row(c, y) of component c, equal to the reference row, the same
-// row while it spans several output rows, zeros where no row of the component covers
-// the output row, and every component row covering the window is delivered.
+// invoke_line_based_direct() (with and without reuse, into 16-bit and 8-bit planes,
+// components of up to 16 bits, unsigned) and with set_row_range() / set_row_limit() /
+// set_col_range() windows, and checks the row layout documented in decoder.hpp: the
+// callback runs for output rows 0 .. get_stream_row_count() - 1 in order (those of the
+// window), row_ptrs[c] holds row get_stream_component_row(c, y) of component c, equal to
+// the reference row, the same row while it spans several output rows, zeros where no
+// row of the component covers the output row, and every component row covering the
+// window is delivered.
 // Usage: stream_rows_check <input> [-reduce N] [-threads N] [-direct]
 // -direct checks invoke_line_based_direct() only.
 // Prints PASS and exits 0, or prints what differs (or the decoder's error) and exits 1.
@@ -211,21 +212,28 @@ void stream(const Image &ref, bool reuse, uint32_t lo, uint32_t hi, uint32_t clo
   }
 }
 
+// T = uint16_t: 16-bit planes holding the samples; T = uint8_t: 8-bit planes holding them
+// shifted right by depth - 8 when the depth is more than 8, as a receiver packs them for display.
+template <typename T>
 void direct(const Image &ref, bool reuse) {
+  const bool wide = sizeof(T) == 2;
   const size_t NC = ref.plane.size();
   for (size_t c = 0; c < NC; ++c) {
-    if (ref.depth[c] > 16 || ref.is_signed[c]) return;  // 16-bit unsigned planes only
+    if (ref.depth[c] > 16 || ref.is_signed[c]) return;  // unsigned planes of up to 16 bits only
   }
-  const std::string label = reuse ? "direct_reuse" : "direct";
+  const std::string label = std::string(wide ? "direct" : "direct_8bit") + (reuse ? "_reuse" : "");
+  const T guard           = static_cast<T>(0xBEEF);
   try {
     open_htj2k::openhtj2k_decoder dec;
     if (reuse) dec.enable_single_tile_reuse(true);
     dec.init(cs.data(), cs.size(), reduce_NL, threads);
     dec.parse();
-    std::vector<std::vector<uint16_t>> planes(NC);
+    std::vector<std::vector<T>> planes(NC);
+    std::vector<int32_t> shift(NC);
     std::vector<open_htj2k::PlanarOutputDesc> descs(NC);
     for (size_t c = 0; c < NC; ++c) {
-      planes[c].assign(static_cast<size_t>(ref.w[c]) * ref.h[c] + 1, 0xBEEF);  // one guard sample
+      planes[c].assign(static_cast<size_t>(ref.w[c]) * ref.h[c] + 1, guard);  // one guard sample
+      shift[c]                        = (wide || ref.depth[c] <= 8) ? 0 : ref.depth[c] - 8;
       open_htj2k::PlanarOutputDesc &d = descs[c];
       d.base                          = planes[c].data();
       d.stride                        = ref.w[c];
@@ -235,8 +243,8 @@ void direct(const Image &ref, bool reuse) {
       d.dc                            = 1 << (ref.depth[c] - 1);
       d.maxval                        = (1 << ref.depth[c]) - 1;
       d.minval                        = 0;
-      d.depth_shift                   = 0;
-      d.is_16bit                      = true;
+      d.depth_shift                   = shift[c];
+      d.is_16bit                      = wide;
     }
     std::vector<uint32_t> W, H;
     std::vector<uint8_t> D;
@@ -244,15 +252,16 @@ void direct(const Image &ref, bool reuse) {
     dec.invoke_line_based_direct(descs.data(), static_cast<uint16_t>(NC), W, H, D, S);
     for (size_t c = 0; c < NC; ++c) {
       for (size_t i = 0; i < ref.plane[c].size(); ++i) {
-        if (planes[c][i] != static_cast<uint16_t>(ref.plane[c][i])) {
+        const T expected = static_cast<T>(ref.plane[c][i] >> shift[c]);
+        if (planes[c][i] != expected) {
           char msg[128];
-          snprintf(msg, sizeof(msg), "component %zu sample %zu is %u, reference %d", c, i, planes[c][i],
-                   ref.plane[c][i]);
+          snprintf(msg, sizeof(msg), "component %zu sample %zu is %u, reference %u", c, i,
+                   static_cast<unsigned>(planes[c][i]), static_cast<unsigned>(expected));
           fail(label, msg);
           break;
         }
       }
-      if (planes[c].back() != 0xBEEF) fail(label, "wrote past the plane");
+      if (planes[c].back() != guard) fail(label, "wrote past the plane");
     }
   } catch (std::exception &e) {
     fail(label, e.what());
@@ -306,8 +315,10 @@ int main(int argc, char *argv[]) {
   }
 
   if (direct_only) {
-    direct(ref, false);
-    direct(ref, true);
+    direct<uint16_t>(ref, false);
+    direct<uint16_t>(ref, true);
+    direct<uint8_t>(ref, false);
+    direct<uint8_t>(ref, true);
     if (failures != 0) return 1;
     printf("PASS: %s (invoke_line_based_direct only, %zu components, reduce %u, %u threads)\n",
            infile.c_str(), ref.plane.size(), reduce_NL, threads);
@@ -315,8 +326,10 @@ int main(int argc, char *argv[]) {
   }
   stream(ref, false, 0, UINT32_MAX, 0, UINT32_MAX, "stream");
   stream(ref, true, 0, UINT32_MAX, 0, UINT32_MAX, "reuse");
-  direct(ref, false);
-  direct(ref, true);
+  direct<uint16_t>(ref, false);
+  direct<uint16_t>(ref, true);
+  direct<uint8_t>(ref, false);
+  direct<uint8_t>(ref, true);
   if (N > 2) {
     // row windows: halves, a third, one row, and the limit alone
     const uint32_t win[][2] = {{N / 2, N}, {1, N / 2}, {N / 3, (2 * N) / 3 + 1}, {N - 1, N}, {0, N / 2}};
