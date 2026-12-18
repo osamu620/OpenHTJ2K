@@ -216,6 +216,46 @@ inline void finalize_f32_to_u8(const float *src, uint8_t *dst, uint32_t width, f
     __m128i packed8 = _mm_packus_epi16(_mm256_castsi256_si128(p16), _mm256_extracti128_si256(p16, 1));
     _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + x), packed8);
   }
+#elif defined(OPENHTJ2K_ENABLE_WASM_SIMD)
+  // The scalar tail stores the low 8 bits of the shifted value (a cast), so these
+  // forms keep exactly those bits: masked to 0..255, the packs cannot saturate.
+  const v128_t vsc   = wasm_f32x4_splat(scale);
+  const v128_t vhalf = wasm_f32x4_splat(0.5f);
+  const v128_t vdc   = wasm_i32x4_splat(dc);
+  const v128_t vmx   = wasm_i32x4_splat(maxval);
+  const v128_t vmn   = wasm_i32x4_splat(minval);
+  const v128_t vlo8  = wasm_i32x4_splat(0xFF);
+  const uint32_t sh  = depth_shift > 0 ? static_cast<uint32_t>(depth_shift) : 0;
+  auto finalize4     = [&](const float *p) -> v128_t {
+    v128_t v = finalize_round_wasm(wasm_v128_load(p), vsc, vhalf);
+    v        = wasm_i32x4_min(wasm_i32x4_max(wasm_i32x4_add(v, vdc), vmn), vmx);
+    return wasm_v128_and(wasm_i32x4_shr(v, sh), vlo8);
+  };
+  for (; x + 16 <= width; x += 16) {
+    const v128_t ab = wasm_u16x8_narrow_i32x4(finalize4(src + x), finalize4(src + x + 4));
+    const v128_t cd = wasm_u16x8_narrow_i32x4(finalize4(src + x + 8), finalize4(src + x + 12));
+    wasm_v128_store(dst + x, wasm_u8x16_narrow_i16x8(ab, cd));
+  }
+#elif defined(OPENHTJ2K_ENABLE_SSE2)
+  // As above: masked to 0..255, the signed 32-to-16 pack and the unsigned 16-to-8
+  // pack cannot saturate.
+  const __m128 vsc   = _mm_set1_ps(scale);
+  const __m128 vhalf = _mm_set1_ps(0.5f);
+  const __m128i vdc  = _mm_set1_epi32(dc);
+  const __m128i vmx  = _mm_set1_epi32(maxval);
+  const __m128i vmn  = _mm_set1_epi32(minval);
+  const __m128i vlo8 = _mm_set1_epi32(0xFF);
+  const __m128i vdsh = _mm_cvtsi32_si128(depth_shift > 0 ? depth_shift : 0);
+  auto finalize4     = [&](const float *p) -> __m128i {
+    __m128i v = finalize_round_sse2(_mm_loadu_ps(p), vsc, vhalf);
+    v         = clamp_epi32_sse2(_mm_add_epi32(v, vdc), vmn, vmx);
+    return _mm_and_si128(_mm_sra_epi32(v, vdsh), vlo8);
+  };
+  for (; x + 16 <= width; x += 16) {
+    const __m128i ab = _mm_packs_epi32(finalize4(src + x), finalize4(src + x + 4));
+    const __m128i cd = _mm_packs_epi32(finalize4(src + x + 8), finalize4(src + x + 12));
+    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + x), _mm_packus_epi16(ab, cd));
+  }
 #endif
 
   // Scalar tail (and the whole row on non-SIMD builds).
