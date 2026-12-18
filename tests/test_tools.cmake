@@ -90,6 +90,11 @@ target_link_libraries(jph_box_check PUBLIC open_htj2k PRIVATE openhtj2k_internal
 add_executable(rfc9828_parser_check)
 add_subdirectory(tests/tools/rfc9828_parser_check)
 
+# frame_pacer_check: the RTP receiver's frame pacer (--no-vsync) on simulated time; no library
+# dependency
+add_executable(frame_pacer_check)
+add_subdirectory(tests/tools/frame_pacer_check)
+
 # visual_weight_check: dump + invariant self-check for the analytic per-subband
 # visual (CSF) weighting (header-only, no library dependency)
 add_executable(visual_weight_check)

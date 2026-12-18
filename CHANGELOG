@@ -61,8 +61,33 @@
   faster on the Ryzen 9 9950X and about 4% slower on the Core i9-13900H. The
   transcoder still uses the number of threads it is given: its code-block loop
   gains from both hardware threads of a core. Output is unchanged.
+- Decoder: `invoke_line_based_direct()` writes 16-bit planes faster on x86-64
+  and in WebAssembly. Its last step, which rounds each sample, adds the DC
+  offset, clamps it and stores it in a 16-bit plane (for samples of more than
+  8 bits), had a vector form for ARM NEON only and ran one sample at a time
+  elsewhere, on the thread that bounds the decode. It now has AVX2, SSE2 and
+  WebAssembly SIMD forms, which give the same output as the scalar code.
+  `open_htj2k_rtp_recv` takes this path to display a stream of more than 8
+  bits. On a Ryzen 9 9950X, a 3840 x 2160 10-bit 4:2:2 frame (9/7, 1.3 bpp)
+  decodes to 16-bit planes in 7.2 ms instead of 20.0 ms with 4 threads (in
+  6.2 ms instead of 19.0 ms with 8), as fast as to 8-bit planes and well
+  inside the 16.7 ms a frame of a 59.94 fps stream allows; in a portable
+  x86-64 build (`OPENHTJ2K_TARGET_CPU=generic`), in 15.5 ms instead of
+  34.1 ms. Output is unchanged.
 
 ## Fixed
+- RTP receiver (`open_htj2k_rtp_recv`): with `--no-vsync` and the frame pacer
+  (`--pace-fps` above 0), the window could show only a fraction of the
+  pictures it decoded, for the whole run. The pacer times each picture from a
+  picture already presented, at first the first one. When that one came out
+  late, for example from a cold first decode, every later picture was held
+  just as long; meanwhile the render slot keeps only the newest decoded
+  picture, so the others were dropped. On a 3840 x 2160 59.94 fps stream, the
+  pacer held each picture about 80 ms and showed 11-13 pictures a second. A
+  picture more than one picture interval early (the interval comes from the
+  RTP timestamps) now becomes the reference and is shown at once, as a
+  picture more than four `--pace-fps` periods late already did. The pacer is
+  in `frame_pacer.hpp`, and `frame_pacer_check` tests it on simulated time.
 - Transcoder: a PRF number past 64 bits was read modulo 2^64, so the CPF of
   the HTJ2K output declared another profile (Pprf `f006 ffff ffff ffff`,
   2^64 + 5, gave CPF 6, Rsiz 5 on the way back). It now reads as past 64 bits:
