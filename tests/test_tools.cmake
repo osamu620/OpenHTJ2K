@@ -26,6 +26,15 @@ add_subdirectory(tests/tools/stream_rows_check)
 target_include_directories(stream_rows_check PUBLIC source/core/interface)
 target_link_libraries(stream_rows_check PUBLIC open_htj2k PRIVATE openhtj2k_internal)
 
+# finalize_narrow_check: the vector forms of the 8-bit and 16-bit plane output of
+# invoke_line_based_direct() against the scalar forms (header-only; it links
+# openhtj2k_internal for the library's SIMD macros)
+add_executable(finalize_narrow_check)
+add_subdirectory(tests/tools/finalize_narrow_check)
+target_include_directories(finalize_narrow_check PRIVATE source/core/transform source/core/common
+                                                         source/core/interface)
+target_link_libraries(finalize_narrow_check PRIVATE openhtj2k_internal)
+
 # reuse_switch_check: the single-tile reuse path when the coding parameters change
 # between frames
 add_executable(reuse_switch_check)
@@ -80,6 +89,11 @@ target_link_libraries(jph_box_check PUBLIC open_htj2k PRIVATE openhtj2k_internal
 # §8.4); no library dependency
 add_executable(rfc9828_parser_check)
 add_subdirectory(tests/tools/rfc9828_parser_check)
+
+# frame_pacer_check: the RTP receiver's frame pacer (--no-vsync) on simulated time; no library
+# dependency
+add_executable(frame_pacer_check)
+add_subdirectory(tests/tools/frame_pacer_check)
 
 # visual_weight_check: dump + invariant self-check for the analytic per-subband
 # visual (CSF) weighting (header-only, no library dependency)
