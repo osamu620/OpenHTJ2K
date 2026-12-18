@@ -179,6 +179,16 @@
   reassembly writes every delivered bin once for each layer, so a response of
   60 KB declaring 65535 layers asked for 3.9 GB. A single-layer codestream gets
   each bin once and is not limited by this.
+- Decoder on ARM (NEON): `invoke_line_based_direct()` shifted the samples of
+  a component of fewer than 8 bits left when writing them to an 8-bit plane.
+  `PlanarOutputDesc::depth_shift` is the depth minus 8, so it is negative for
+  such a component; the scalar and AVX2 code take that as no shift, but the
+  NEON code shifted left by its magnitude: a 7-bit sample of 127 became 254,
+  and a 1-bit sample of 1 became 128. `open_htj2k_rtp_recv` passes the depth
+  minus 8. A `depth_shift` of 0 or less now means no shift on every build.
+  The new `finalize_narrow_check` test compares the vector forms of the 8-bit
+  and 16-bit plane output with the scalar forms for components of 1 to 16
+  bits.
 
 ## Build and packaging
 - The build adds its compiler flags to the per-configuration ones
