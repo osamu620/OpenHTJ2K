@@ -111,8 +111,12 @@ for the end-to-end recipe.
 ### Pacing and throughput
 
 - `--pace-fps <N>` — Frame-pacing target, default `30`, `0`
-  disables. Active only with `--no-vsync`. Uses RTP timestamp deltas
-  when available.
+  disables. Active only with `--no-vsync`. Each picture is presented
+  at its RTP time, relative to a picture already presented. A picture
+  more than one picture interval of the stream early (the interval
+  comes from the RTP timestamps), or more than four `--pace-fps`
+  periods late, becomes the new reference and is presented at once,
+  so a late first picture does not delay all later ones.
 - `--threads <N>` — Decoder thread count. Default `4`, optimal on
   4K with component-parallel IDWT dispatch (v0.13.0+). `0` uses the
   hardware concurrency.
@@ -291,7 +295,8 @@ same numbers.
   RTP-timestamp pacer naturally lands one present per vblank under
   `--no-vsync`. For 30 fps sources on a 60 Hz display, set
   `--pace-fps 30`. Other source rates need `--pace-fps` set
-  accordingly (or `0` to rely purely on the RTP-timestamp pacer).
+  accordingly (`0` turns the pacer off: each picture is presented as
+  soon as it is decoded).
 
 ## Known issues
 

@@ -63,6 +63,18 @@
   gains from both hardware threads of a core. Output is unchanged.
 
 ## Fixed
+- RTP receiver (`open_htj2k_rtp_recv`): with `--no-vsync` and the frame pacer
+  (`--pace-fps` above 0), the window could show only a fraction of the
+  pictures it decoded, for the whole run. The pacer times each picture from a
+  picture already presented, at first the first one. When that one came out
+  late, for example from a cold first decode, every later picture was held
+  just as long; meanwhile the render slot keeps only the newest decoded
+  picture, so the others were dropped. On a 3840 x 2160 59.94 fps stream, the
+  pacer held each picture about 80 ms and showed 11-13 pictures a second. A
+  picture more than one picture interval early (the interval comes from the
+  RTP timestamps) now becomes the reference and is shown at once, as a
+  picture more than four `--pace-fps` periods late already did. The pacer is
+  in `frame_pacer.hpp`, and `frame_pacer_check` tests it on simulated time.
 - Transcoder: a PRF number past 64 bits was read modulo 2^64, so the CPF of
   the HTJ2K output declared another profile (Pprf `f006 ffff ffff ffff`,
   2^64 + 5, gave CPF 6, Rsiz 5 on the way back). It now reads as past 64 bits:
