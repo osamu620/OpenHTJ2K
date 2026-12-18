@@ -2520,7 +2520,8 @@ void j2k_precinct_subband::generate_packet_header(packet_header_writer &header, 
       blk            = this->access_codeblock(idx);
       uint16_t first = 0;
       if (blk->num_layers == 1) {
-        first = blk->length ? 0 : 1;
+        // A block with passes of no bytes (copied from an input by the transcoder) is included too.
+        first = (blk->length != 0 || blk->layer_passes[0] != 0) ? 0 : 1;
       } else {
         while (first < blk->num_layers && blk->layer_passes[first] == 0) ++first;
       }
@@ -2714,6 +2715,18 @@ void j2k_precinct_subband::generate_packet_header(packet_header_writer &header, 
           header.put_bit(1);
           length_bits++;
           blk->Lblock++;
+        }
+        // An HT code-block of a tile-component that mixes HT and Part 1 code-blocks (HT_MIXED, as
+        // the transcoder copies them): the decoder takes the segment of its first HT cleanup pass for
+        // one only if Lblock is above 3 and the length's top bit is 0 (parse_packet_header()), so the
+        // length gets a bit more where it needs one.
+        if ((blk->Cmodes & (HT | HT_MIXED)) == (HT | HT_MIXED) && pass_idx <= blk->ht_phld_passes
+            && pass_idx + segment_passes > blk->ht_phld_passes) {
+          while (blk->Lblock <= 3 || segment_bytes >= static_cast<uint32_t>(1 << (length_bits - 1))) {
+            header.put_bit(1);
+            length_bits++;
+            blk->Lblock++;
+          }
         }
         new_passes -= segment_passes;
         pass_idx = static_cast<uint8_t>(pass_idx + segment_passes);

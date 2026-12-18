@@ -317,6 +317,75 @@ void place_layers(const j2k_codeblock *bin, j2k_codeblock *bout, const layer_log
 }
 
 /********************************************************************************
+ * The same format (transcode_reorder())
+ *******************************************************************************/
+
+// The code-block `bout` gets the coded passes of `bin` as they are: its compressed data, the lengths
+// the packet headers gave and its missing MSBs, with the passes of each layer that the input had
+// (keep_layers) or all of them in the first layer.  The data stays that of `bin`, whose tile lives
+// until the output tile is written.  The packet headers are written again from these, with the
+// codeword segments of the block's own style (`bin`'s, the parser's).
+void copy_block(j2k_codeblock *bin, j2k_codeblock *bout, const layer_log *log, bool keep_layers) {
+  const uint16_t Q = bout->num_layers;
+  for (uint16_t l = 0; l < Q; ++l) {
+    bout->layer_start[l]  = 0;
+    bout->layer_passes[l] = 0;
+  }
+  bout->Cmodes     = bin->Cmodes;
+  const uint32_t n = bin->num_passes;
+  if (n == 0 || bin->get_compressed_data() == nullptr) {
+    bout->num_passes        = 0;
+    bout->pass_length_count = 0;
+    bout->length            = 0;
+    return;
+  }
+  bout->ensure_pass_capacity(static_cast<uint8_t>(n));
+  uint64_t len = 0;
+  for (uint32_t z = 0; z < n; ++z) {
+    bout->pass_length[z] = bin->pass_length[z];
+    len += bin->pass_length[z];
+  }
+  if (len > bin->length)
+    open_htj2k::detail::fail("transcoder: the passes of a code-block exceed its data.");
+  bout->num_passes        = static_cast<uint8_t>(n);
+  bout->pass_length_count = static_cast<uint8_t>(n);
+  bout->length            = static_cast<uint32_t>(len);
+  bout->num_ZBP           = bin->num_ZBP;
+  bout->refsegment        = false;
+  bout->attach_compressed_data(bin->get_compressed_data(), /*pooled=*/true);  // not freed with bout
+  // An HT block: the passes in front of its one HT set (the input has no MULTIHT) are placeholder
+  // passes, with no bytes; its cleanup pass is the last one at a multiple of three.
+  bout->ht_phld_passes = 0;
+  if (bin->Cmodes & HT) {
+    const uint32_t c = 3 * ((n - 1) / 3);
+    for (uint32_t z = 0; z < c; ++z)
+      if (bin->pass_length[z] != 0)
+        open_htj2k::detail::fail("transcoder: an HT code-block has data before its cleanup pass.");
+    bout->ht_phld_passes = static_cast<uint8_t>(c);
+  }
+  if (!keep_layers) {
+    bout->layer_passes[0] = static_cast<uint8_t>(n);
+    return;
+  }
+  // The passes of each packet, as in place_layers(): those a cut packet left without data were
+  // dropped at the end, and so are dropped here from the last layers.
+  if (log == nullptr) open_htj2k::detail::fail("transcoder: the passes of a code-block were not recorded.");
+  uint32_t left = n;
+  for (const auto &run : log->runs) {
+    if (run.first >= Q) open_htj2k::detail::fail("transcoder: a packet of a layer the tile does not have.");
+    const uint32_t w              = std::min<uint32_t>(run.second, left);
+    bout->layer_passes[run.first] = static_cast<uint8_t>(bout->layer_passes[run.first] + w);
+    left -= w;
+  }
+  if (left != 0) open_htj2k::detail::fail("transcoder: the passes of a code-block were not all recorded.");
+  uint32_t start = 0;
+  for (uint16_t l = 0; l < Q; ++l) {
+    bout->layer_start[l] = static_cast<uint8_t>(start);
+    start += bout->layer_passes[l];
+  }
+}
+
+/********************************************************************************
  * HTJ2K -> Part 1
  *******************************************************************************/
 
@@ -740,6 +809,18 @@ void collect_file_boxes(const uint8_t *buf, size_t len, std::vector<uint8_t> &pr
   }
 }
 
+// The file type box of a JP2/JPH file as it is, header included (the second box, after the signature;
+// jph_parse_buffer() checked both).
+std::vector<uint8_t> file_type_box_of(const uint8_t *buf, size_t len) {
+  if (len < 20) open_htj2k::detail::fail("transcoder: the file has no file type box.");
+  const uint8_t *p    = buf + be32(buf);  // after the signature box
+  const size_t left   = len - static_cast<size_t>(p - buf);
+  const uint32_t lbox = be32(p);
+  if (be32(p + 4) != 0x66747970u || lbox < 8 || lbox > left)
+    open_htj2k::detail::fail("transcoder: the file type box does not follow the signature box.");
+  return std::vector<uint8_t>(p, p + lbox);
+}
+
 // True if the main header describes an HTJ2K codestream: a CAP marker segment for Part 15 or a code-block
 // style with the HT bit.
 bool header_is_htj2k(j2k_main_header &h) {
@@ -759,9 +840,11 @@ void find_codestream(const uint8_t *&in, size_t &in_len, jph_info &finfo, bool &
   }
 }
 
-// The direction and the options of a transcode: `fwd` for Part 1 -> HTJ2K, `rev` for HTJ2K -> Part 1.
+// The direction and the options of a transcode: `fwd` for Part 1 -> HTJ2K, `rev` for HTJ2K -> Part 1,
+// `same` for either format into itself.
 size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &out,
-                      const transcode_options *fwd, const transcode_to_part1_options *rev);
+                      const transcode_options *fwd, const transcode_to_part1_options *rev,
+                      const transcode_reorder_options *same);
 
 }  // namespace
 
@@ -771,7 +854,7 @@ size_t transcode_part1_to_htj2k(const uint8_t *in, size_t in_len, std::vector<ui
 
 size_t transcode_part1_to_htj2k(const uint8_t *in, size_t in_len, std::vector<uint8_t> &out,
                                 const transcode_options &options) {
-  return transcode_impl(in, in_len, out, &options, nullptr);
+  return transcode_impl(in, in_len, out, &options, nullptr, nullptr);
 }
 
 size_t transcode_htj2k_to_part1(const uint8_t *in, size_t in_len, std::vector<uint8_t> &out) {
@@ -782,7 +865,12 @@ size_t transcode_htj2k_to_part1(const uint8_t *in, size_t in_len, std::vector<ui
                                 const transcode_to_part1_options &options) {
   if (options.code_block_style < -1 || options.code_block_style > 0x3F)
     open_htj2k::detail::fail("transcoder: a Part 1 code-block style takes bits 0-5 only.");
-  return transcode_impl(in, in_len, out, nullptr, &options);
+  return transcode_impl(in, in_len, out, nullptr, &options, nullptr);
+}
+
+size_t transcode_reorder(const uint8_t *in, size_t in_len, std::vector<uint8_t> &out,
+                         const transcode_reorder_options &options) {
+  return transcode_impl(in, in_len, out, nullptr, nullptr, &options);
 }
 
 bool transcode_input_is_htj2k(const uint8_t *in, size_t in_len) {
@@ -801,22 +889,31 @@ bool transcode_input_is_htj2k(const uint8_t *in, size_t in_len) {
 
 namespace {
 size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &out,
-                      const transcode_options *fwd, const transcode_to_part1_options *rev) {
+                      const transcode_options *fwd, const transcode_to_part1_options *rev,
+                      const transcode_reorder_options *same) {
+  const bool keep_format          = same != nullptr;
   const bool to_part1             = rev != nullptr;
-  const transcode_options options = to_part1 ? transcode_options() : *fwd;
-  const bool input_padded         = to_part1 ? rev->input_padded : options.input_padded;
-  const unsigned num_threads      = to_part1 ? rev->num_threads : options.num_threads;
+  const transcode_options options = (fwd != nullptr) ? *fwd : transcode_options();
+  const bool input_padded = same ? same->input_padded : to_part1 ? rev->input_padded : options.input_padded;
+  const unsigned num_threads = same ? same->num_threads : to_part1 ? rev->num_threads : options.num_threads;
   const int32_t p1_style          = to_part1 ? rev->code_block_style : -1;
-  const int32_t prog_order        = static_cast<int32_t>(to_part1 ? rev->progression : fwd->progression);
-  const bool drop_profile         = to_part1 ? rev->drop_profile : fwd->drop_profile;
-  uint64_t *const dropped_profile = to_part1 ? rev->dropped_profile : fwd->dropped_profile;
+  const int32_t prog_order        = static_cast<int32_t>(same       ? same->progression
+                                                         : to_part1 ? rev->progression
+                                                                    : fwd->progression);
+  const bool drop_profile = same ? same->drop_profile : to_part1 ? rev->drop_profile : fwd->drop_profile;
+  uint64_t *const dropped_profile = same       ? same->dropped_profile
+                                    : to_part1 ? rev->dropped_profile
+                                               : fwd->dropped_profile;
   if (dropped_profile != nullptr) *dropped_profile = 0;
   if (prog_order < -1 || prog_order > 4)
     open_htj2k::detail::fail("transcoder: the progression order must be LRCP, RLCP, RPCL, PCRL or CPRL.");
   transcode_stats stats;
-  const bool keep_layers = (to_part1 ? rev->layers : options.layers) == transcode_layers::keep;
+  const bool keep_layers = (same       ? same->layers
+                            : to_part1 ? rev->layers
+                                       : options.layers)
+                           == transcode_layers::keep;
   // The layers are kept with the passes of the input, which refine codes and the others do not.
-  if (!to_part1 && keep_layers && options.partial_plane != transcode_partial_plane::refine)
+  if (fwd != nullptr && keep_layers && options.partial_plane != transcode_partial_plane::refine)
     open_htj2k::detail::fail("transcoder: -layers keep works with -partial refine only.");
   // A JP2 file: transcode its codestream, keep its other boxes for a JPH output.
   const uint8_t *file_in = in;
@@ -847,7 +944,13 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   j2c_src_memory src;
   j2k_main_header hin;
   read_main_header(src, in, in_len, hin, input_padded);
-  if (to_part1) {
+  // The formats of the input and the output: they are the same for transcode_reorder().
+  const bool in_ht     = to_part1 || (keep_format && header_is_htj2k(hin));
+  const bool out_part1 = to_part1 || (keep_format && !in_ht);
+  if (keep_format && same->file_output && !is_file)
+    open_htj2k::detail::fail(
+        "transcoder: a raw codestream is reordered into a raw codestream, not a file.");
+  if (in_ht) {
     if (!hin.DFS.empty() || !hin.ATK.empty())
       open_htj2k::detail::fail("transcoder: Part 2 (DFS/ATK) marker segments are not supported yet.");
     if (hin.COD == nullptr || hin.QCD == nullptr || hin.SIZ == nullptr)
@@ -922,7 +1025,10 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   for (uint8_t r : main_rev) reversible = reversible && (r != 0);
   const auto NL0 = hout.COD->get_dwt_levels();
   // The code-block style of the output: HT (Part 1 -> HTJ2K) or the Part 1 switches (HTJ2K -> Part 1).
-  auto out_style = [&](uint8_t s) { return to_part1 ? part1_style(s, p1_style) : ht_style(s); };
+  // The same format keeps the style.
+  auto out_style = [&](uint8_t s) {
+    return keep_format ? s : to_part1 ? part1_style(s, p1_style) : ht_style(s);
+  };
   hout.COD->set_Cmodes(out_style(hout.COD->get_Cmodes()));
   for (auto &c : hout.COC) c->set_Cmodes(out_style(c->get_Cmodes()));
   if (!keep_layers) hout.COD->set_number_of_layers(1);
@@ -932,7 +1038,9 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   // A.6): CPFnum is those bits, or the PRF number.  The Rsiz of a Part 2 codestream (bit 15) holds
   // no profile: its other bits are Part 2 capabilities, which the HTJ2K output keeps in its own
   // Rsiz; a Part 2 codestream can still declare a profile in a PRF (ISO/IEC 15444-18 does so).
-  if (to_part1) {
+  // The same format keeps them all as they are.
+  if (keep_format) {
+  } else if (to_part1) {
     // Rsiz without bit 14 (no CAP marker segment).  A Part 2 Rsiz is kept as it is; otherwise the
     // profile is restored from the CPF (the HTJ2K conformance codestreams carry the profiles of
     // their Part 1 sources so).  A PRF profile (a CPFnum from 4096) is restored as a PRF marker
@@ -1016,7 +1124,7 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   uint64_t declared = 0;
   if (hin.PRF != nullptr) {
     declared = hin.PRF->get_PRFnum();
-  } else if (to_part1 && hin.CPF != nullptr && hin.CPF->has_value()) {
+  } else if (in_ht && hin.CPF != nullptr && hin.CPF->has_value()) {
     const uint16_t r = static_cast<uint16_t>(hin.SIZ->get_Rsiz() & ~0x4000);
     const uint64_t n = hin.CPF->get_CPFnum();
     if ((r & 0x8000) == 0)
@@ -1056,12 +1164,16 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
       if (dropped_profile != nullptr) *dropped_profile = declared;
       hout.PRF.reset();
       auto no_profile = [](uint16_t r) { return static_cast<uint16_t>((r & 0x8000) ? r : (r & ~0x3FFF)); };
-      if (to_part1)  // Rsiz 4095 (a PRF profile) goes to 0 too
+      if (out_part1) {  // Rsiz 4095 (a PRF profile) goes to 0 too
         hout.SIZ->set_Rsiz(no_profile(hout.SIZ->get_Rsiz()));
-      else if (hout.SIZ->get_Rsiz() & 0x8000)
-        hout.CPF.reset();  // Part 2: no profile to record; its capabilities are in the output's Rsiz
-      else
-        hout.CPF->set_CPFnum(0);
+      } else {
+        // An HTJ2K Rsiz holds no profile (bits 0-11 are cleared) unless kept from the input.
+        hout.SIZ->set_Rsiz(no_profile(hout.SIZ->get_Rsiz()));
+        if (hout.SIZ->get_Rsiz() & 0x8000)
+          hout.CPF.reset();  // Part 2: no profile to record; its capabilities are in the output's Rsiz
+        else if (hout.CPF != nullptr)
+          hout.CPF->set_CPFnum(0);
+      }
     }
     cod.set_progression_order(static_cast<uint8_t>(prog_order));
   };
@@ -1080,7 +1192,9 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   int32_t magb_main = hout.QCD->get_MAGB(NL0);
   for (const auto &q : hout.QCC) magb_main = std::max<int32_t>(magb_main, q->get_MAGB(NL0));
   // A Part 1 codestream has no CAP marker segment (only Part 15 capabilities are allowed in the input).
-  if (to_part1)
+  // The same format keeps the input's: the code-blocks, and so what CAP says of them, are the same.
+  if (keep_format) {
+  } else if (to_part1)
     hout.CAP.reset();
   else
     hout.CAP = std::unique_ptr<CAP_marker>(new CAP_marker());
@@ -1107,7 +1221,7 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
     const auto bit5  = static_cast<uint16_t>(reversible ? 0 : 1);     // HTREV / HTIRV
     const auto bit11 = static_cast<uint16_t>(heterogeneous ? 1 : 0);  // HOMOGENEOUS / HETEROGENEOUS
     const auto bit12 = static_cast<uint16_t>(has_rgn ? 1 : 0);        // RGNFREE / RGN
-    if (!to_part1)
+    if (!to_part1 && !keep_format)
       hout.CAP->set_Ccap(
           static_cast<uint16_t>((bit12 << 12) | (bit11 << 11) | (bit5 << 5) | magb_field(magb)), 15);
     j2c_dst_memory hdr_buf;
@@ -1123,9 +1237,26 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   // codestream's length, which is known at the end; their own length is the same unless the
   // codestream is longer than 4 GB, and they are made again then.
   std::vector<uint8_t> file_mid, file_post;
-  if (options.jph_output && is_file) collect_file_boxes(file_in, file_len, file_mid, file_post);
+  if ((options.jph_output || (keep_format && same->file_output)) && is_file)
+    collect_file_boxes(file_in, file_len, file_mid, file_post);
   auto make_pre = [&](size_t cs_len) {
     std::vector<uint8_t> pre;
+    if (keep_format) {
+      // The same file: its signature and file type boxes, the boxes it has before the codestream,
+      // and the codestream box.
+      if (!same->file_output) return pre;
+      j2c_dst_memory sig_buf;
+      signature_box sig;
+      sig.write(sig_buf);
+      sig_buf.flush(&pre);
+      const std::vector<uint8_t> ftyp = file_type_box_of(file_in, file_len);
+      pre.insert(pre.end(), ftyp.begin(), ftyp.end());
+      pre.insert(pre.end(), file_mid.begin(), file_mid.end());
+      uint8_t jp2c[16];
+      const size_t n = jp2c_box_header(cs_len, jp2c);
+      pre.insert(pre.end(), jp2c, jp2c + n);
+      return pre;
+    }
     if (!options.jph_output) return pre;
     if (is_file) {
       j2c_dst_memory sig_buf;
@@ -1323,6 +1454,10 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
         try {
           const size_t end = std::min(pairs.size(), (k + 1) * CHUNK);
           for (size_t j = k * CHUNK; j < end; ++j) {
+            if (keep_format) {
+              copy_block(pairs[j].in, pairs[j].out, pairs[j].log, keep_layers);
+              continue;
+            }
             if (to_part1) {
               part1_block(pairs[j].in, pairs[j].out, pairs[j].roi, pairs[j].log, sc1);
               continue;
@@ -1384,7 +1519,7 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
     }
 
     // The tile-part goes to the end of the output; its input and output structures are freed.
-    if (!to_part1) magb_max = std::max(magb_max, coded_magb(&tout, 1, one_present));
+    if (!to_part1 && !keep_format) magb_max = std::max(magb_max, coded_magb(&tout, 1, one_present));
     const size_t tile_size = tout.get_tile_part_size();
     const size_t at        = out.size();
     out.resize(at + tile_size);
