@@ -84,6 +84,25 @@
   fast as to 16-bit planes. Output is unchanged.
 
 ## Fixed
+- Decoder built with MSVC: a decode limited to a column window
+  (`set_col_range()`) on the single-tile reuse path could give samples one off
+  the same decode without the window, and decoded images differed slightly
+  from those of GCC and Clang builds. The irreversible 9/7 inverse DWT computes
+  each lifting step, x - c * (a + b), with fused multiply-add in its AVX2,
+  AVX-512, and NEON vector kernels, which rounds once, but in plain C++ in the
+  scalar tails of the vector loops and in the scalar kernel that narrow or
+  odd-aligned rows take with a column window. GCC and Clang fuse that
+  expression themselves, so it also rounded once there; MSVC does not by
+  default, so it rounded twice. A column window changes which columns go
+  through the tails, so a sample could come out one off. In builds whose
+  vector kernels fuse, the scalar code now uses `std::fmaf`. The output of
+  GCC and Clang builds is unchanged. A GCC build without contraction
+  (`-ffp-contract=off`), which rounds as MSVC did, now decodes the conformance
+  codestreams to the same files as a default build; before, 39 of 685 differed.
+  The column-window tests of the reuse path, which were skipped on MSVC, now
+  run there, with new windows that reach the left and right edges, and
+  `stream_rows_check` checks every path of three conformance codestreams
+  (issue #627).
 - RTP receiver (`open_htj2k_rtp_recv`): with `--no-vsync` and the frame pacer
   (`--pace-fps` above 0), the window could show only a fraction of the
   pictures it decoded, for the whole run. The pacer times each picture from a

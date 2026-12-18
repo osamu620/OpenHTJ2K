@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstddef>
 #include "open_htj2k_typedef.hpp"
@@ -66,6 +67,20 @@ static inline int32_t rev53_undo_update(int32_t x, int32_t a, int32_t b) {
 static inline int32_t rev53_undo_predict(int32_t x, int32_t a, int32_t b) {
   const auto s = static_cast<int32_t>(static_cast<uint32_t>(a) + static_cast<uint32_t>(b));
   return static_cast<int32_t>(static_cast<uint32_t>(x) + static_cast<uint32_t>(s >> 1));
+}
+// A step of the inverse irreversible 9/7 lifting (F.3.8.2): x - c * s, where s is the sum of
+// the two neighbours, rounded as the vector kernels of the build round it, which scalar code
+// used alongside them must match: once (a fused multiply-add) where the kernels use FMA (AVX2,
+// AVX-512, NEON), twice where they do not (SSE2, WebAssembly SIMD, no SIMD).  GCC and Clang
+// contract a plain x - c * s to the fused form on their own where the target has FMA, but MSVC
+// does not by default, so a sample lifted by a scalar loop on one path and by a vector lane on
+// another came out differently there.
+static inline float irrev97_lift(float x, float c, float s) {
+#if defined(OPENHTJ2K_ENABLE_AVX2) || defined(OPENHTJ2K_ENABLE_AVX512) || defined(OPENHTJ2K_ENABLE_ARM_NEON)
+  return std::fmaf(-c, s, x);
+#else
+  return x - c * s;
+#endif
 }
 // Column-strip width for vertical DWT (must be a multiple of 16).
 // 128 on Apple Silicon to match M-series 128-byte cache lines (128 floats × 4B = 512B = 4 lines);
