@@ -903,22 +903,22 @@ static void idwt_1d_filtr_irrev97_fixed_range(sprec_t *X, const int32_t left,
   // Pass 1 (fD): writes X[n].  Original loop n = -2+offset .. -2+offset+2*(stop-start+1+1) step 2.
   clip(-2 + offset, -2 + offset + 2 * (stop - start + 2), ns, ne);
   for (int32_t n = ns; n <= ne; n += 2) {
-    X[n] = X[n] - fD * (X[n - 1] + X[n + 1]);
+    X[n] = irrev97_lift(X[n], fD, X[n - 1] + X[n + 1]);
   }
   // Pass 2 (fC): writes X[n + 1].  Original n = -2+offset .. -2+offset+2*(stop-start+1) step 2.
   clip(-2 + offset, -2 + offset + 2 * (stop - start + 1), ns, ne);
   for (int32_t n = ns; n <= ne; n += 2) {
-    X[n + 1] = X[n + 1] - fC * (X[n] + X[n + 2]);
+    X[n + 1] = irrev97_lift(X[n + 1], fC, X[n] + X[n + 2]);
   }
   // Pass 3 (fB): writes X[n].  Original n = offset .. offset+2*(stop-start) step 2.
   clip(offset, offset + 2 * (stop - start), ns, ne);
   for (int32_t n = ns; n <= ne; n += 2) {
-    X[n] = X[n] - fB * (X[n - 1] + X[n + 1]);
+    X[n] = irrev97_lift(X[n], fB, X[n - 1] + X[n + 1]);
   }
   // Pass 4 (fA): writes X[n + 1].  Original n = offset .. offset+2*(stop-start-1) step 2.
   clip(offset, offset + 2 * (stop - start - 1), ns, ne);
   for (int32_t n = ns; n <= ne; n += 2) {
-    X[n + 1] = X[n + 1] - fA * (X[n] + X[n + 2]);
+    X[n + 1] = irrev97_lift(X[n + 1], fA, X[n] + X[n + 2]);
   }
 }
 

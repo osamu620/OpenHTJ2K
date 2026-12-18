@@ -284,7 +284,10 @@ void idwt_rev_ver_hp_step_avx2(int32_t n, const float *prev, const float *next, 
 }
 
 // Single-row irreversible vertical lifting step for idwt_2d_state::adv_step().
-// Applies tgt[i] -= coeff*(prev[i]+next[i]) using FMA, matching the batch path exactly.
+// Applies tgt[i] -= coeff*(prev[i]+next[i]) rounded once, matching the batch path exactly: the
+// vector lanes through _mm256_fnmadd_ps, the last n % 8 columns through std::fmaf.  A plain
+// scalar expression rounds twice where the compiler does not contract it (MSVC), so a column
+// came out differently in a vector lane and in the tail, which a column window moves.
 // Unaligned loads/stores: on a windowed decode the row pointers are offset by
 // col0 = col_lo - u0 (not necessarily 8-aligned), so an aligned _mm256_load_ps
 // would fault — this is the col-range crash fixed here.
@@ -298,8 +301,7 @@ void idwt_irrev_ver_step_fixed_avx2(int32_t n, float *prev, float *next, float *
     xout = _mm256_fnmadd_ps(_mm256_add_ps(xin0, xin1), vcoeff, xout);
     _mm256_storeu_ps(tgt + i, xout);
   }
-  for (; i < n; ++i)
-    tgt[i] -= coeff * (prev[i] + next[i]);
+  for (; i < n; ++i) tgt[i] = std::fmaf(-coeff, prev[i] + next[i], tgt[i]);
 }
 
 // The four 9/7 vertical lifting steps that a new odd row r enables, in one pass over the
@@ -307,7 +309,7 @@ void idwt_irrev_ver_step_fixed_avx2(int32_t n, float *prev, float *next, float *
 // stores per vector instead of twelve loads and four stores in four passes.  Every column
 // gets the operations of four idwt_irrev_ver_step_fixed_avx2() calls in the same order and
 // with the same rounding: the same columns (all but the last n % 8) go through
-// _mm256_fnmadd_ps and the rest through the same scalar expression.
+// _mm256_fnmadd_ps and the rest through std::fmaf, which rounds the same way.
 void idwt_irrev97_ver_4step_avx2(int32_t n, const float *r5, float *r4, float *r3, float *r2, float *r1,
                                  const float *r0) {
   const __m256 vA = _mm256_set1_ps(fA), vB = _mm256_set1_ps(fB);
@@ -350,10 +352,10 @@ void idwt_irrev97_ver_4step_avx2(int32_t n, const float *r5, float *r4, float *r
     _mm256_storeu_ps(r4 + i, e);
   }
   for (; i < n; ++i) {
-    r1[i] -= fD * (r2[i] + r0[i]);
-    r2[i] -= fC * (r3[i] + r1[i]);
-    r3[i] -= fB * (r4[i] + r2[i]);
-    r4[i] -= fA * (r5[i] + r3[i]);
+    r1[i] = std::fmaf(-fD, r2[i] + r0[i], r1[i]);
+    r2[i] = std::fmaf(-fC, r3[i] + r1[i], r2[i]);
+    r3[i] = std::fmaf(-fB, r4[i] + r2[i], r3[i]);
+    r4[i] = std::fmaf(-fA, r5[i] + r3[i], r4[i]);
   }
 }
 
@@ -395,25 +397,25 @@ void idwt_irrev_ver_sr_fixed_avx2(sprec_t *in, const int32_t u0, const int32_t u
       for (int32_t n = -2 + offset, i = start - 1; i < stop + 2; i++, n += 2) {
         idwt_irrev97_fixed_avx2_ver_step(simdlen_s, buf[n - 1] + cs, buf[n + 1] + cs, buf[n] + cs, fD);
         for (int32_t col = cs + simdlen_s; col < ce; ++col) {
-          buf[n][col] -= fD * (buf[n - 1][col] + buf[n + 1][col]);
+          buf[n][col] = std::fmaf(-fD, buf[n - 1][col] + buf[n + 1][col], buf[n][col]);
         }
       }
       for (int32_t n = -2 + offset, i = start - 1; i < stop + 1; i++, n += 2) {
         idwt_irrev97_fixed_avx2_ver_step(simdlen_s, buf[n] + cs, buf[n + 2] + cs, buf[n + 1] + cs, fC);
         for (int32_t col = cs + simdlen_s; col < ce; ++col) {
-          buf[n + 1][col] -= fC * (buf[n][col] + buf[n + 2][col]);
+          buf[n + 1][col] = std::fmaf(-fC, buf[n][col] + buf[n + 2][col], buf[n + 1][col]);
         }
       }
       for (int32_t n = 0 + offset, i = start; i < stop + 1; i++, n += 2) {
         idwt_irrev97_fixed_avx2_ver_step(simdlen_s, buf[n - 1] + cs, buf[n + 1] + cs, buf[n] + cs, fB);
         for (int32_t col = cs + simdlen_s; col < ce; ++col) {
-          buf[n][col] -= fB * (buf[n - 1][col] + buf[n + 1][col]);
+          buf[n][col] = std::fmaf(-fB, buf[n - 1][col] + buf[n + 1][col], buf[n][col]);
         }
       }
       for (int32_t n = 0 + offset, i = start; i < stop; i++, n += 2) {
         idwt_irrev97_fixed_avx2_ver_step(simdlen_s, buf[n] + cs, buf[n + 2] + cs, buf[n + 1] + cs, fA);
         for (int32_t col = cs + simdlen_s; col < ce; ++col) {
-          buf[n + 1][col] -= fA * (buf[n][col] + buf[n + 2][col]);
+          buf[n + 1][col] = std::fmaf(-fA, buf[n][col] + buf[n + 2][col], buf[n + 1][col]);
         }
       }
     }

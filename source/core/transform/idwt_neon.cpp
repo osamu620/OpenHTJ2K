@@ -417,8 +417,7 @@ OPENHTJ2K_MSVC_ARM64_NOINLINE void idwt_irrev_ver_step_fixed_neon(int32_t n, flo
     x1 = vfmsq_f32(x1, vaddq_f32(x0, x2), vvv);
     vst1q_f32(tgt + i, x1);
   }
-  for (; i < n; ++i)
-    tgt[i] -= coeff * (prev[i] + next[i]);
+  for (; i < n; ++i) tgt[i] = std::fmaf(-coeff, prev[i] + next[i], tgt[i]);
 }
 
 // The four 9/7 vertical lifting steps that a new odd row r enables, in one pass over
@@ -430,7 +429,8 @@ OPENHTJ2K_MSVC_ARM64_NOINLINE void idwt_irrev_ver_step_fixed_neon(int32_t n, flo
 // Six row loads and four stores per vector instead of twelve loads and four stores in
 // four passes.  Every column gets the operations of four idwt_irrev_ver_step_fixed_neon
 // calls, in the same order and with the same rounding: the same columns go through
-// vfmsq_f32 (all but the last n % 4) and the rest through the same scalar expression.
+// vfmsq_f32 (all but the last n % 4) and the rest through std::fmaf, which rounds the same
+// way (a plain scalar expression rounds twice where the compiler does not contract it: MSVC).
 OPENHTJ2K_MSVC_ARM64_NOINLINE void idwt_irrev97_ver_4step_neon(int32_t n, const float *r5, float *r4,
                                                                float *r3, float *r2, float *r1,
                                                                const float *r0) {
@@ -478,10 +478,10 @@ OPENHTJ2K_MSVC_ARM64_NOINLINE void idwt_irrev97_ver_4step_neon(int32_t n, const 
     vst1q_f32(r4 + i, e);
   }
   for (; i < n; ++i) {
-    r1[i] -= fD * (r2[i] + r0[i]);
-    r2[i] -= fC * (r3[i] + r1[i]);
-    r3[i] -= fB * (r4[i] + r2[i]);
-    r4[i] -= fA * (r5[i] + r3[i]);
+    r1[i] = std::fmaf(-fD, r2[i] + r0[i], r1[i]);
+    r2[i] = std::fmaf(-fC, r3[i] + r1[i], r2[i]);
+    r3[i] = std::fmaf(-fB, r4[i] + r2[i], r3[i]);
+    r4[i] = std::fmaf(-fA, r5[i] + r3[i], r4[i]);
   }
 }
 
