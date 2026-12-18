@@ -37,8 +37,9 @@
 namespace open_htj2k::rtp_recv {
 
 // Scalar reference — the semantics the SIMD path must reproduce exactly.
-// `shift` is the per-sample right-shift amount (depth - 8; >= 0 for any
-// supported bit depth).  `maxval` is (1 << depth) - 1 for clamping.
+// `shift` is the per-sample right-shift amount (depth - 8; 0 or less is no
+// shift, for a component of 8 bits or fewer).  `maxval` is (1 << depth) - 1
+// for clamping.
 inline void shift_i32_plane_to_u8_scalar(const int32_t* in, uint8_t* out, uint32_t width,
                                          int32_t shift, int32_t maxval) {
   for (uint32_t x = 0; x < width; ++x) {
@@ -54,6 +55,9 @@ inline void shift_i32_plane_to_u8_scalar(const int32_t* in, uint8_t* out, uint32
 inline void shift_i32_plane_to_u8(const int32_t* in, uint8_t* out, uint32_t width,
                                   int32_t shift, int32_t maxval) {
   uint32_t x = 0;
+  // The vector forms take the count as is: a negative one would shift left (NEON) or
+  // clear every sample (AVX2).
+  if (shift < 0) shift = 0;
 
 #if defined(__AVX2__)
   // AVX2: 8 int32 per iteration.  Clamp to [0, maxval], arithmetic-shift

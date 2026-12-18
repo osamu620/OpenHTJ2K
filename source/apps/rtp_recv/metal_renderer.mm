@@ -10,6 +10,7 @@
 
 #include "metal_renderer.hpp"
 #include "color_pipeline.hpp"
+#include "sample_scale.hpp"
 #include "ycbcr_rgb.hpp"
 
 #define GLFW_INCLUDE_NONE
@@ -501,11 +502,9 @@ void MetalRenderer::upload_and_draw(const uint8_t* rgb, int w, int h) {
 // ── Planar 8-bit ─────────────────────────────────────────────────────────
 
 void MetalRenderer::upload_planar_and_draw(const uint8_t* y_plane, const uint8_t* cb_plane,
-                                           const uint8_t* cr_plane, int w_y, int h_y,
-                                           int w_c, int h_c,
-                                           const ycbcr_coefficients* coeffs,
-                                           bool components_are_rgb,
-                                           const ColorPipelineParams& pipeline) {
+                                           const uint8_t* cr_plane, int w_y, int h_y, int w_c, int h_c,
+                                           int bit_depth, const ycbcr_coefficients* coeffs,
+                                           bool components_are_rgb, const ColorPipelineParams& pipeline) {
   if (!window_ || !impl_ || w_y <= 0 || h_y <= 0 || w_c <= 0 || h_c <= 0) return;
 
   impl_->ensurePlane(impl_->planeY,  w_y, h_y, 1, MTLPixelFormatR8Unorm);
@@ -517,8 +516,11 @@ void MetalRenderer::upload_planar_and_draw(const uint8_t* y_plane, const uint8_t
   std::memcpy(impl_->planeCb.buffer.contents, cb_plane, static_cast<size_t>(w_c) * static_cast<size_t>(h_c));
   std::memcpy(impl_->planeCr.buffer.contents, cr_plane, static_cast<size_t>(w_c) * static_cast<size_t>(h_c));
 
+  // An 8-bit plane of a source of 8 bits or more spans [0, 1] already (identity); one of
+  // fewer than 8 bits holds samples of up to 2^depth - 1 (sample_scale.hpp).
+  const float k = plane_norm_scale(1, bit_depth);
   FragmentUniforms u = {};
-  u.norm_scale = simd_make_float3(1.0f, 1.0f, 1.0f);
+  u.norm_scale = simd_make_float3(k, k, k);
   u.transfer = pipeline.transfer;
   u.display_encoding = pipeline.display_encoding;
   u.gamut_matrix = mat3_from_packed(pipeline.gamut_matrix);
@@ -579,8 +581,7 @@ void MetalRenderer::upload_planar_16_and_draw(const uint16_t* y_plane, const uin
   std::memcpy(impl_->planeCb.buffer.contents, cb_plane, static_cast<size_t>(w_c) * static_cast<size_t>(h_c) * 2);
   std::memcpy(impl_->planeCr.buffer.contents, cr_plane, static_cast<size_t>(w_c) * static_cast<size_t>(h_c) * 2);
 
-  const float native_max = static_cast<float>((1 << bit_depth) - 1);
-  const float k = 65535.0f / native_max;
+  const float k = plane_norm_scale(2, bit_depth);  // sample_scale.hpp
 
   FragmentUniforms u = {};
   u.norm_scale = simd_make_float3(k, k, k);
@@ -660,13 +661,9 @@ void MetalRenderer::draw_acquired_planes(int ring_index, int w_y, int h_y, int /
   auto& entry = impl_->ring[idx];
 
   FragmentUniforms u = {};
-  if (bit_depth > 8) {
-    const float native_max = static_cast<float>((1 << bit_depth) - 1);
-    const float k = 65535.0f / native_max;
-    u.norm_scale = simd_make_float3(k, k, k);
-  } else {
-    u.norm_scale = simd_make_float3(1.0f, 1.0f, 1.0f);
-  }
+  // The ring holds 16-bit planes for a source of more than 8 bits, 8-bit planes otherwise.
+  const float k = plane_norm_scale(bit_depth > 8 ? 2 : 1, bit_depth);  // sample_scale.hpp
+  u.norm_scale = simd_make_float3(k, k, k);
   u.transfer = pipeline.transfer;
   u.display_encoding = pipeline.display_encoding;
   u.gamut_matrix = mat3_from_packed(pipeline.gamut_matrix);
