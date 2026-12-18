@@ -18,7 +18,7 @@ struct PlanarOutputDesc {
   uint32_t yr;           // vertical subsampling factor (SIZ YRsiz); not used by the decoder
   int32_t  dc;           // DC offset (e.g. 128 for 8-bit unsigned)
   int32_t  maxval, minval;
-  int32_t  depth_shift;  // additional right-shift for 8-bit packing (bd - 8; 0 for 16-bit)
+  int32_t  depth_shift;  // additional right-shift for 8-bit packing (bd - 8, 0 or less: none; 0 for 16-bit)
   bool     is_16bit;     // false: base is uint8_t*, true: base is uint16_t*
 };
 

@@ -26,6 +26,15 @@ add_subdirectory(tests/tools/stream_rows_check)
 target_include_directories(stream_rows_check PUBLIC source/core/interface)
 target_link_libraries(stream_rows_check PUBLIC open_htj2k PRIVATE openhtj2k_internal)
 
+# finalize_narrow_check: the vector forms of the 8-bit and 16-bit plane output of
+# invoke_line_based_direct() against the scalar forms (header-only; it links
+# openhtj2k_internal for the library's SIMD macros)
+add_executable(finalize_narrow_check)
+add_subdirectory(tests/tools/finalize_narrow_check)
+target_include_directories(finalize_narrow_check PRIVATE source/core/transform source/core/common
+                                                         source/core/interface)
+target_link_libraries(finalize_narrow_check PRIVATE openhtj2k_internal)
+
 # reuse_switch_check: the single-tile reuse path when the coding parameters change
 # between frames
 add_executable(reuse_switch_check)

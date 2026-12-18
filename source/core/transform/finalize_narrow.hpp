@@ -42,7 +42,7 @@
 // `dc`:          DC offset (128 for 8-bit unsigned, 0 for signed).
 // `maxval`:      clamp upper bound ((1<<bd)-1 for unsigned).
 // `minval`:      clamp lower bound (0 for unsigned).
-// `depth_shift`: additional right-shift for 8-bit packing (bd - 8; >= 0).
+// `depth_shift`: additional right-shift for 8-bit packing (bd - 8; 0 or less: no shift).
 
 #include <cstdint>
 #include "utils.hpp"
@@ -168,7 +168,9 @@ inline void finalize_f32_to_u8(const float *src, uint8_t *dst, uint32_t width, f
   const int32x4_t vdc     = vdupq_n_s32(dc);
   const int32x4_t vmx     = vdupq_n_s32(maxval);
   const int32x4_t vmn     = vdupq_n_s32(minval);
-  const int32x4_t vdsh    = vdupq_n_s32(-depth_shift);  // negative = right-shift
+  // vshlq_s32 shifts right by a negative count; a depth_shift of 0 or less (bd - 8 for a
+  // component of fewer than 8 bits) is no shift, as in the scalar code.
+  const int32x4_t vdsh    = vdupq_n_s32(depth_shift > 0 ? -depth_shift : 0);
   auto finalize4          = [&](const float *p) -> int32x4_t {
     int32x4_t v = finalize_round_neon(vld1q_f32(p), vsc, vhalf);
     v           = vmaxq_s32(vminq_s32(vaddq_s32(v, vdc), vmx), vmn);

@@ -67,3 +67,10 @@ foreach(_d u31 s32 u38)
                        PASS_REGULAR_EXPRESSION "-bit (un)?signed samples: not supported"
                        FAIL_REGULAR_EXPRESSION "${_SR_CRASH_RE}" TIMEOUT 60)
 endforeach()
+
+# The vector forms of the plane output against the scalar forms (tests/tools/finalize_narrow_check):
+# unsigned components of 1 to 16 bits, and for 8-bit planes a shift of depth - 8, no shift for
+# fewer than 8 bits (the ARM NEON form shifted those left).
+add_test(NAME finalize_narrow_vs_scalar COMMAND finalize_narrow_check)
+set_tests_properties(finalize_narrow_vs_scalar PROPERTIES PASS_REGULAR_EXPRESSION "PASS"
+                     FAIL_REGULAR_EXPRESSION "${_SR_CRASH_RE}" TIMEOUT 60)
