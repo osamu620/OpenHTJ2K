@@ -26,8 +26,8 @@
 // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-// EXPERIMENTAL (prototype): transcoding of a JPEG 2000 Part 1 (EBCOT/MQ) codestream into an
-// HTJ2K (Part 15) codestream, in the coefficient domain.
+// Transcoding of a JPEG 2000 Part 1 (EBCOT/MQ) codestream into an HTJ2K (Part 15) codestream, in the
+// coefficient domain.
 //
 // The Part 1 code-blocks are decoded to their quantisation indices and the indices are coded
 // again with the HT block coder.  There is no wavelet transform, no re-quantisation and no
@@ -164,7 +164,7 @@ OPENHTJ2K_EXPORT size_t transcode_part1_to_htj2k(const uint8_t *in, size_t in_le
                                                  std::vector<uint8_t> &out,
                                                  const transcode_options &options);
 
-// EXPERIMENTAL (prototype): the other direction, an HTJ2K codestream into a Part 1 codestream.
+// The other direction, an HTJ2K codestream into a Part 1 codestream.
 //
 // Every code-block is decoded to its quantisation indices (an HT block with its cleanup, SigProp and
 // MagRef passes; a Part 1 block of a mixed codestream with its own passes) and coded again with the
@@ -210,6 +210,32 @@ OPENHTJ2K_EXPORT size_t transcode_htj2k_to_part1(const uint8_t *in, size_t in_le
 OPENHTJ2K_EXPORT size_t transcode_htj2k_to_part1(const uint8_t *in, size_t in_len,
                                                  std::vector<uint8_t> &out,
                                                  const transcode_to_part1_options &options);
+
+// Reordering without changing the format: a Part 1 codestream into a Part 1 codestream, or an HTJ2K
+// codestream into an HTJ2K codestream, in another progression order.  The code-blocks are not decoded:
+// their coded passes are copied as they are, and the packets written again in the order asked for, so
+// the output decodes to the same image as the input, layer by layer with transcode_layers::keep
+// (default), or with all the passes in one quality layer with merge.  The marker segments are kept as
+// in the other two functions (POC and PPM/PPT are not written, the packet headers going in the packets;
+// each tile is one tile-part; PLT and TLM are written again), and so are the code-block style, the CAP,
+// CPF and PRF marker segments and Rsiz, unless drop_profile drops a profile.  The progression order is
+// refused for a profile as in transcode_options.  A JP2/JPH input gives the same file with
+// file_output, its boxes kept, and the codestream alone otherwise.
+//
+// Limits (the function throws, with a message): those of the other two functions for the input's
+// format.
+struct transcode_reorder_options {
+  bool input_padded       = false;                   // as in transcode_options
+  transcode_layers layers = transcode_layers::keep;  // keep (default): the input's layers; merge: one
+  unsigned num_threads    = 0;                       // as in transcode_options
+  transcode_progression progression = transcode_progression::input;  // as in transcode_options
+  bool drop_profile                 = false;                         // as in transcode_options
+  uint64_t *dropped_profile         = nullptr;                       // as in transcode_options
+  bool file_output                  = false;  // a JP2/JPH input: write the file, with its boxes
+};
+
+OPENHTJ2K_EXPORT size_t transcode_reorder(const uint8_t *in, size_t in_len, std::vector<uint8_t> &out,
+                                          const transcode_reorder_options &options);
 
 // True if [in, in + in_len), a raw codestream or a JP2/JPH file, is an HTJ2K codestream: its main
 // header has a CAP marker segment for Part 15 or a code-block style (COD or COC) with the HT bit.
