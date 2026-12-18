@@ -32,9 +32,9 @@ license.
 - **Streaming (experimental):** a live RTP receiver (RFC 9828) that keeps up
   with 4K at 60 fps on a recent x86-64 CPU, and a JPIP server with foveated
   and gigapixel viewers.
-- **Transcoding (experimental):** `open_htj2k_transcode` converts a Part 1 file
-  to HTJ2K, and HTJ2K back to Part 1 with its quality layers, without decoding
-  the image, and can change the progression order
+- **Transcoding:** `open_htj2k_transcode` converts a Part 1 file to HTJ2K, and
+  HTJ2K back to Part 1 with its quality layers, without decoding the image, and
+  changes the progression order, with or without changing the format
   ([transcoder](docs/cli_transcoder.md)).
 
 Lossless coding of a 4096×2160 8-bit RGB frame on one thread

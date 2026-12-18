@@ -1,6 +1,21 @@
 # [Unreleased]
 
 ## Added
+- Transcoder: `-keep_format` (library: `transcode_reorder()`) changes the
+  progression order without changing the format: a Part 1 codestream stays
+  Part 1 and an HTJ2K codestream stays HTJ2K. The code-blocks are not decoded;
+  their coded passes are copied and the packets written again, so the output
+  decodes to the same image as the input, layer by layer with `-layers keep`
+  (the default with `-keep_format`), or in one quality layer with `-layers
+  merge`. The code-block style, Rsiz and the CAP, CPF and PRF marker segments
+  are kept; profiles are refused with `-order` unless `-drop_profile` is given,
+  as before. A JP2 or JPH input can give the same type of file, its boxes kept.
+  The packet header writer now codes the first HT cleanup segment of an HT
+  code-block in a tile-component that mixes HT and Part 1 code-blocks as a
+  decoder tells them apart, and includes a code-block with coding passes but no
+  bytes in a codestream of one layer; neither occurs in what the encoder or the
+  other two transcoding ways write, whose output is unchanged.
+- Transcoder: no longer labelled experimental.
 - Transcoder: a profile in a PRF marker segment is now kept on a round trip.
   Part 1 to HTJ2K already recorded it in the CPF marker segment; HTJ2K to
   Part 1 now writes it back from a CPF of 4096 or more as a PRF marker segment,
