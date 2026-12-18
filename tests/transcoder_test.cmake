@@ -559,4 +559,87 @@ if(TARGET open_htj2k_transcode)
     tc_back(conf_${_c} INPUT ${CONFORMANCE_DATA_DIR}/${_c}.j2k)
   endforeach()
   tc_back(conf_p1_02 INPUT ${CONFORMANCE_DATA_DIR}/p1_02.j2k BACK_ARGS "-Cmodes@@RESET|CAUSAL")
+
+  # -keep_format: the progression order changes and the format does not.  The coded passes are copied,
+  # so the output decodes to the image of the input (identical: and with 1 and 2 threads the same
+  # bytes).  Part 1: SOP/EPH and 6 layers (p0_02), RESTART and 20 layers (p0_04), 257 tile-parts
+  # (p0_07), 30 layers (p0_08), PPM (p1_05), and the code-block switches with layers (the generated
+  # p1_*).  HTJ2K: SOP/EPH (ds0_ht_02_b11), 257 tile-parts (ds0_ht_07_b11), 30 layers (ds0_ht_08_b11),
+  # PPM (ds1_ht_03_b11, ds1_ht_05_b11), HT and Part 1 code-blocks mixed (ds0_hm_06_b11, ds0_hm_15_b8),
+  # and placeholder passes (ht_phld_layers.j2c, p0_02 transcoded with -layers keep).  p0_03 (POC, 6
+  # tile-parts, RGN) and ds0_ht_03_b11 (POC, 17 tile-parts) go into each order, and without -order
+  # (the POC and the tile-parts are written again).  transcoder_many_empty_tiles.j2c has a block with
+  # passes and no bytes in a codestream of one layer.
+  foreach(_c p0_02 p0_04 p0_07 p0_08 p1_05 ds0_ht_02_b11 ds0_ht_07_b11 ds0_ht_08_b11 ds1_ht_03_b11
+             ds1_ht_05_b11 ds0_hm_06_b11 ds0_hm_15_b8)
+    tc_add(keep_${_c} INPUT ${CONFORMANCE_DATA_DIR}/${_c}.j2k TRANS_ARGS "-keep_format@@-order@@RPCL")
+  endforeach()
+  foreach(_c p1_all_modes_layers12 p1_bypass_erterm_layers4 p1_restart_layers5 p1_16bit_bypass_restart_layers3
+             p1_causal_pcrl_cblk16_layers4 p1_pcrl_sop_eph_layers4 ht_1bpp)
+    tc_add(keep_${_c} INPUT ${_E}/${_c}.j2c TRANS_ARGS "-keep_format@@-order@@RPCL")
+  endforeach()
+  foreach(_o LRCP RLCP RPCL PCRL CPRL)
+    string(TOLOWER ${_o} _ol)
+    tc_add(keep_p0_03_${_ol} INPUT ${CONFORMANCE_DATA_DIR}/p0_03.j2k TRANS_ARGS "-keep_format@@-order@@${_o}")
+    tc_add(keep_ds0_ht_03_b11_${_ol} INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_03_b11.j2k
+           TRANS_ARGS "-keep_format@@-order@@${_o}")
+  endforeach()
+  tc_add(keep_p0_03_same INPUT ${CONFORMANCE_DATA_DIR}/p0_03.j2k TRANS_ARGS "-keep_format")
+  tc_add(keep_ds0_ht_03_b11_same INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_03_b11.j2k TRANS_ARGS "-keep_format")
+  tc_add(keep_phld INPUT ${_tc_data}/ht_phld_layers.j2c TRANS_ARGS "-keep_format@@-order@@RPCL")
+  tc_add(keep_empty_tiles INPUT ${_tc_data}/transcoder_many_empty_tiles.j2c TRANS_ARGS "-keep_format@@-order@@RPCL")
+  # -layers merge: one quality layer, the same image.
+  tc_add(keep_merge_p0_08 INPUT ${CONFORMANCE_DATA_DIR}/p0_08.j2k TRANS_ARGS "-keep_format@@-layers@@merge")
+  tc_add(keep_merge_all_modes INPUT ${_E}/p1_all_modes_layers12.j2c
+         TRANS_ARGS "-keep_format@@-layers@@merge@@-order@@RPCL")
+  tc_add(keep_merge_ds0_ht_08_b11 INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_08_b11.j2k
+         TRANS_ARGS "-keep_format@@-layers@@merge@@-order@@RPCL")
+  tc_add(keep_merge_phld INPUT ${_tc_data}/ht_phld_layers.j2c TRANS_ARGS "-keep_format@@-layers@@merge")
+  tc_add(keep_merge_mixed INPUT ${CONFORMANCE_DATA_DIR}/ds0_hm_15_b8.j2k TRANS_ARGS "-keep_format@@-layers@@merge")
+  # The headers: the order in the COD, no POC or PPM, and the format's own marker segments kept (the
+  # CAP of an HTJ2K codestream, its CPF, a PRF, Rsiz); one layer with merge.
+  tc_order_header(keep_header_part1 ${CONFORMANCE_DATA_DIR}/p0_03.j2k "-keep_format@@-order@@RPCL"
+                  "ff52000c02020008000104040001" "ff5f0009;ff500008")
+  tc_order_header(keep_header_ht ${CONFORMANCE_DATA_DIR}/ds0_ht_03_b11.j2k "-keep_format@@-order@@RPCL"
+                  "ff50000800020000;ff52000e03020008000104044001" "ff5f0009")
+  tc_order_header(keep_header_ppm ${CONFORMANCE_DATA_DIR}/p1_05.j2k "-keep_format@@-order@@RPCL"
+                  "ff52001407020002010701041900" "ff60013c")
+  tc_order_header(keep_header_merge ${CONFORMANCE_DATA_DIR}/p1_05.j2k "-keep_format@@-layers@@merge"
+                  "ff52001407030001010701041900")
+  tc_order_header(keep_header_cpf ${_tc_data}/rsiz_cinema2k_ht.j2c "-keep_format" "ff5100294000;ff5900040004")
+  tc_order_header(keep_header_prf ${_tc_data}/prf_rsiz_fff.j2k "-keep_format" "ff5100290fff;ff5600040001"
+                  "ff500008;ff590004")
+  # A profile: refused with -order, and dropped with -drop_profile (Rsiz, CPF and PRF).
+  tc_add(keep_profile_refused INPUT ${_tc_data}/rsiz_cinema2k.j2k MODE reject TRANS_ARGS "-keep_format@@-order@@RPCL"
+         PATTERN "Rsiz 0x0003.*-drop_profile")
+  tc_add(keep_profile_refused_ht INPUT ${_tc_data}/rsiz_cinema2k_ht.j2c MODE reject
+         TRANS_ARGS "-keep_format@@-order@@RPCL" PATTERN "Rsiz 0x0003.*-drop_profile")
+  tc_order_header(keep_drop ${_tc_data}/rsiz_cinema2k.j2k "-keep_format@@-order@@RPCL@@-drop_profile" "ff5100290000")
+  tc_order_header(keep_drop_ht ${_tc_data}/rsiz_cinema2k_ht.j2c "-keep_format@@-order@@RPCL@@-drop_profile"
+                  "ff5100294000;ff5900040001")
+  tc_order_header(keep_drop_prf ${_tc_data}/prf_rsiz_fff.j2k "-keep_format@@-order@@RPCL@@-drop_profile"
+                  "ff5100290000" "ff560004")
+  tc_order_header(keep_drop_part2 ${_tc_data}/prf_part2_ht.j2c "-keep_format@@-order@@RPCL@@-drop_profile"
+                  "ff510029c020" "ff590004")
+  # A JP2 file stays a JP2 file, its boxes kept (order_boxes.jp2: an XML box before the codestream, a
+  # UUID box after it), or gives the codestream alone.
+  tc_add(keep_jp2 INPUT ${_tc_data}/order_boxes.jp2 OUT_EXT jp2 TRANS_ARGS "-keep_format@@-order@@RPCL")
+  tc_add(keep_jp2_raw INPUT ${_tc_data}/order_boxes.jp2 TRANS_ARGS "-keep_format@@-order@@RPCL")
+  add_test(NAME tc_keep_jp2_boxes COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
+           -DINPUT=${_tc_data}/order_boxes.jp2 -DWORK=${_tc_work}/keep_jp2_boxes -DOUT_EXT=jp2
+           "-DTRANS_ARGS=-keep_format@@-order@@RPCL"
+           "-DHEX=00000014667479706a703220000000006a703220;00000025786d6c203c6f726465722d746573743e;0000002c75756964000102030405060708090a0b0c0d0e0f"
+           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_markers.cmake)
+  set_tests_properties(tc_keep_jp2_boxes PROPERTIES LABELS transcoder)
+  # The options that change the format, and file types that do not fit.
+  tc_add(keep_cmodes_refused INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_01_b11.j2k MODE reject
+         TRANS_ARGS "-keep_format@@-Cmodes@@0" PATTERN "not with -keep_format")
+  tc_add(keep_partial_refused INPUT ${CONFORMANCE_DATA_DIR}/p0_01.j2k MODE reject
+         TRANS_ARGS "-keep_format@@-partial@@drop" PATTERN "not with -keep_format")
+  tc_add(keep_raw_to_file_refused INPUT ${CONFORMANCE_DATA_DIR}/p0_01.j2k MODE reject OUT_EXT jph
+         TRANS_ARGS "-keep_format" PATTERN "raw codestream for a raw one")
+  tc_add(keep_file_type_refused INPUT ${_tc_data}/order_boxes.jp2 MODE reject OUT_EXT jph
+         TRANS_ARGS "-keep_format" PATTERN "keeps the file type")
+  tc_add(keep_drop_without_order INPUT ${CONFORMANCE_DATA_DIR}/p0_01.j2k MODE reject
+         TRANS_ARGS "-keep_format@@-drop_profile" PATTERN "goes with -order")
 endif()
