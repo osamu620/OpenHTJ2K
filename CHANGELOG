@@ -1,4 +1,26 @@
-# [Unreleased]
+# [0.32.0] - 2026-12-19
+
+Fixes and speed. A thread that waits for its tasks in the thread pool now runs
+queued tasks meanwhile, so a lost wake-up can no longer leave it waiting for
+good, and the pool has one thread per physical core. The transcoder writes the
+CPF marker segment as ISO/IEC 15444-15 A.6 defines it and keeps a PRF profile
+on a round trip. MSVC builds decode as GCC and Clang builds do. The progression
+orders go over the precincts that exist, so crafted codestreams with large
+sub-sampling factors or tiles without samples decode in milliseconds where
+they took up to 0.6 s. Multi-threaded encodes, and lossless encodes of
+portable x86-64 builds compiled with GCC 12 or later, are faster. The RTP
+receiver's frame pacer no longer holds every picture after a late one, and
+the receiver shows components of fewer than 8 bits at full range.
+
+Encoded and decoded output are byte-identical to 0.31.0, except in MSVC
+builds, whose decodes now match those of GCC and Clang builds, and on ARM
+(NEON) for components of fewer than 8 bits written to 8-bit planes by
+`invoke_line_based_direct()`. Transcoded output is byte-identical, the
+conformance codestreams included, except for the CPF of a Part 2 input, a
+profile in a PRF or CPF marker segment, and malformed CPF or PRF marker
+segments (see Added and Fixed). The crafted codestreams that the decoder and
+the transcoder refuse for their progression steps change (see Fixed); no
+conformance codestream comes near the budget.
 
 ## Added
 - Transcoder: a profile in a PRF marker segment is now kept on a round trip.
@@ -206,8 +228,9 @@
   layer, instead of over every resolution of every component. A tile-component
   without samples has no precincts, and those loops made it cost its
   resolutions times the layers: 254 tiles of one column without samples in 64
-  components, with 400 layers, were refused for taking too many steps, and now
-  decode in 0.04 s on a Ryzen 9 9950X. Under the fuzzing sanitizers, a 3.9 KB
+  components, with 400 layers, took 0.30 s to decode on a Ryzen 9 9950X, and
+  would be refused for taking too many steps with the budget of 2^26 steps
+  (above); they now decode in 0.04 s. Under the fuzzing sanitizers, a 3.9 KB
   codestream of that kind that transcode_fuzzer transcodes, decodes,
   transcodes back and decodes took 21 s and now takes 4.5 s. The steps these
   orders count are now the layers times the resolutions with precincts, so
