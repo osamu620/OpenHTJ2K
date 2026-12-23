@@ -1092,7 +1092,8 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
 
   // The header's length does not depend on the values that are known at the end (the magnitude
   // bound, the reversibility, the RGN and HETEROGENEOUS flags and the tile-part lengths), so the
-  // tile-parts are written after a header that is filled in then.
+  // tile-parts are written after a header that is filled in then.  (A profile dropped for the COD of
+  // a tile-part header is the exception: the header is replaced then.)
   std::vector<uint16_t> tlm_indices;
   if (num_tiles > 1) {
     for (uint32_t i = 0; i < num_tiles; ++i)
@@ -1399,12 +1400,19 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   // EOC, the boxes after the codestream, then the header and the boxes in front, now complete.
   out.push_back(0xFF);
   out.push_back(0xD9);
-  const size_t codestream_len = out.size() - pre_len;
+  size_t codestream_len = out.size() - pre_len;
   out.insert(out.end(), file_post.begin(), file_post.end());
   {
     const std::vector<uint8_t> hdr = make_header(tile_lengths, magb_max);
-    if (hdr.size() != hdr_len) open_htj2k::detail::fail("transcoder: the main header changed its length.");
-    std::memcpy(out.data() + pre_len, hdr.data(), hdr.size());
+    if (hdr.size() == hdr_len) {
+      std::memcpy(out.data() + pre_len, hdr.data(), hdr.size());
+    } else {
+      // The COD of a tile-part header changed its order and dropped the profile (change_order()), so
+      // the main header has lost its PRF or CPF marker segment since hdr_len was taken.
+      const auto at = out.begin() + static_cast<std::ptrdiff_t>(pre_len);
+      out.insert(out.erase(at, at + static_cast<std::ptrdiff_t>(hdr_len)), hdr.begin(), hdr.end());
+      codestream_len = codestream_len - hdr_len + hdr.size();
+    }
     const std::vector<uint8_t> pre = make_pre(codestream_len);
     if (pre.size() == pre_len) {
       if (!pre.empty()) std::memcpy(out.data(), pre.data(), pre.size());
