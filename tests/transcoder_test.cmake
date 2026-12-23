@@ -402,6 +402,18 @@ if(TARGET open_htj2k_transcode)
   tc_add(prf_restore_refused INPUT ${_tc_data}/prf_rsiz_fff_ht.j2c MODE reject TRANS_ARGS "-order@@RPCL"
          PATTERN "PRF profile 4096.*-drop_profile")
   tc_add(prf_roundtrip INPUT ${_tc_data}/prf_rsiz_fff.j2k)
+  # Only the COD of the tile-part header changes its order (the main header's is RPCL already), so the
+  # profile is dropped after the length of the main header was taken: prf_tile_cod_ht.j2c is
+  # prf_rsiz_fff_ht.j2c, whose Part 1 output loses its PRF, and prf_part2_tile_cod.j2k is
+  # prf_part2.j2k, whose HTJ2K output loses its CPF; in a JPH file the codestream box follows.
+  tc_order_header(prf_tile_cod_drop ${_tc_data}/prf_tile_cod_ht.j2c "-order@@RPCL@@-drop_profile"
+                  "ff5100290000;ff52000c00020001000504040000" "ff560004")
+  tc_order_header(prf_part2_tile_cod_drop ${_tc_data}/prf_part2_tile_cod.j2k "-order@@RPCL@@-drop_profile"
+                  "ff510029c020" "ff560004;ff590004")
+  tc_add(prf_tile_cod INPUT ${_tc_data}/prf_tile_cod_ht.j2c TRANS_ARGS "-order@@RPCL@@-drop_profile")
+  tc_add(prf_part2_tile_cod INPUT ${_tc_data}/prf_part2_tile_cod.j2k TRANS_ARGS "-order@@RPCL@@-drop_profile")
+  tc_add(prf_part2_tile_cod_jph INPUT ${_tc_data}/prf_part2_tile_cod.j2k OUT_EXT jph
+         TRANS_ARGS "-order@@RPCL@@-drop_profile")
   # A PRF number past 64 bits is read as UINT64_MAX, as a CPF past 64 bits is, so no other profile is
   # read in its place: prf_past64.j2k is prf_rsiz_fff.j2k with Pprf 0001 0000 0000 0000 0001
   # (4096 + 2^64), prf_wrap64.j2k with Pprf f006 ffff ffff ffff (2^64 + 5), which wrapped to 4096
@@ -541,4 +553,10 @@ if(TARGET open_htj2k_transcode)
     tc_back(conf_${_c} INPUT ${CONFORMANCE_DATA_DIR}/${_c}.j2k)
   endforeach()
   tc_back(conf_p1_02 INPUT ${CONFORMANCE_DATA_DIR}/p1_02.j2k BACK_ARGS "-Cmodes@@RESET|CAUSAL")
+  # An output that cannot be written in full is an error (/dev/full: every write fails, no space left).
+  if(EXISTS /dev/full)
+    add_test(NAME tc_write_error COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
+             -DINPUT=${CONFORMANCE_DATA_DIR}/p0_01.j2k -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_write_error.cmake)
+    set_tests_properties(tc_write_error PROPERTIES LABELS transcoder)
+  endif()
 endif()

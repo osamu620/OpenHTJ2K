@@ -1,3 +1,16 @@
+# [Unreleased]
+
+## Fixed
+- Transcoder: `-order` with `-drop_profile` no longer stops with "the main
+  header changed its length" when the main header already has the requested order
+  and only the COD of a tile-part header changes. Dropping the profile there
+  removes the PRF or CPF marker segment after the main header was measured. It
+  happened for inputs whose profile is in a PRF marker segment, or in a CPF that
+  records one, and no output was written.
+- `open_htj2k_transcode` reports an output file that it cannot write in full (no
+  space left, for example) and exits with an error. It printed the sizes and
+  exited with 0.
+
 # [0.32.0] - 2026-12-19
 
 Fixes and speed. A thread that waits for its tasks in the thread pool now runs

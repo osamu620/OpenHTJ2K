@@ -289,6 +289,10 @@ int main(int argc, char *argv[]) {
   }
   ofs.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
   ofs.close();
+  if (!ofs) {
+    std::printf("ERROR: cannot write %s\n", out_name.c_str());
+    return EXIT_FAILURE;
+  }
 
   if (dropped_profile == UINT64_MAX)
     std::printf(
