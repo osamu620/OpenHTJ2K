@@ -54,6 +54,12 @@ if(TARGET open_htj2k_transcode)
   tc_add(conf_p0_06 INPUT ${CONFORMANCE_DATA_DIR}/p0_06.j2k MODE close PAE 4 MSE 1)
   # A large lossless one.
   tc_add(conf_u10_part1_lossless INPUT ${CONFORMANCE_DATA_DIR}/u10_part1_lossless.j2c)
+  # An output that cannot be written in full is an error (/dev/full: every write fails, no space left).
+  if(EXISTS /dev/full)
+    add_test(NAME tc_write_error COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
+             -DINPUT=${CONFORMANCE_DATA_DIR}/p0_01.j2k -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_write_error.cmake)
+    set_tests_properties(tc_write_error PROPERTIES LABELS transcoder)
+  endif()
   # The colour space of a JPH file made from a raw codestream: sRGB (EnumCS 16) by default, sYCC (18)
   # on request; the options that make no sense are refused.
   foreach(_v "default:" "ycc:-jph_color_space@@YCC" "rgb:-jph_color_space@@RGB")
@@ -553,10 +559,4 @@ if(TARGET open_htj2k_transcode)
     tc_back(conf_${_c} INPUT ${CONFORMANCE_DATA_DIR}/${_c}.j2k)
   endforeach()
   tc_back(conf_p1_02 INPUT ${CONFORMANCE_DATA_DIR}/p1_02.j2k BACK_ARGS "-Cmodes@@RESET|CAUSAL")
-  # An output that cannot be written in full is an error (/dev/full: every write fails, no space left).
-  if(EXISTS /dev/full)
-    add_test(NAME tc_write_error COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
-             -DINPUT=${CONFORMANCE_DATA_DIR}/p0_01.j2k -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_write_error.cmake)
-    set_tests_properties(tc_write_error PROPERTIES LABELS transcoder)
-  endif()
 endif()
