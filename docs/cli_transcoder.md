@@ -36,7 +36,9 @@ open_htj2k_transcode -i <input> -o <output> [options...]
   belong in a JP2 file. For an HTJ2K input, a raw Part 1 codestream (`.j2c` /
   `.j2k`); `.jph` and `.jp2` are refused. With `-keep_format`, a raw codestream
   for a raw input, and for a JP2 or JPH input either a raw codestream or a file
-  of the input's type (`.jp2` for a JP2 file, `.jph` for a JPH file).
+  of the input's type (`.jp2` for a JP2 file, `.jph` for a JPH file); `.jpx`
+  and `.jpf` are refused, and so is a file output for an input whose brand is
+  neither `jp2 ` nor `jph ` (a JPX file, for example).
 
 ## Options
 
@@ -100,7 +102,9 @@ open_htj2k_transcode -i <input> -o <output> [options...]
     change.
 - `-num_threads N`
   - Worker threads for the code-block loop. `0` (default) uses all hardware
-    threads, `1` none. The output is identical for every `N`.
+    threads, `1` none. The output is identical for every `N`. With
+    `-keep_format` the transcoder uses no worker threads, whatever `N` is:
+    copying the code-blocks costs less than handing them out.
 - `-copy_input`
   - The library copies the input before it reads it, which takes memory the
     size of the input more. The output is the same. By default the input is
@@ -454,7 +458,12 @@ which also changes nothing in the full image.
 - **Files.** A JP2 or JPH input gives a file of the same type when the output
   is named so: the signature, the file type box and the other boxes are kept
   as they are, only the codestream changes. It gives the codestream alone
-  for a `.j2c` or `.j2k` output.
+  for a `.j2c` or `.j2k` output. Two kinds of box are not kept as they should
+  be, as for the JPH output of a Part 1 input: a second codestream box is left
+  out, and a codestream index box (`cidx`) is copied unchanged although its
+  offsets belong to the input's codestream. A JPX file (brand `jpx `), which
+  can hold several codestreams, gives the codestream alone; `.jpx` and `.jpf`
+  outputs are refused.
 
 ## Memory and limits
 

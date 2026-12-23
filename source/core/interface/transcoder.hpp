@@ -220,14 +220,14 @@ OPENHTJ2K_EXPORT size_t transcode_htj2k_to_part1(const uint8_t *in, size_t in_le
 // each tile is one tile-part; PLT and TLM are written again), and so are the code-block style, the CAP,
 // CPF and PRF marker segments and Rsiz, unless drop_profile drops a profile.  The progression order is
 // refused for a profile as in transcode_options.  A JP2/JPH input gives the same file with
-// file_output, its boxes kept, and the codestream alone otherwise.
+// file_output, its boxes kept, and the codestream alone otherwise.  It runs on the calling thread:
+// copying the code-blocks costs less than handing them to the thread pool.
 //
 // Limits (the function throws, with a message): those of the other two functions for the input's
 // format.
 struct transcode_reorder_options {
   bool input_padded       = false;                   // as in transcode_options
   transcode_layers layers = transcode_layers::keep;  // keep (default): the input's layers; merge: one
-  unsigned num_threads    = 0;                       // as in transcode_options
   transcode_progression progression = transcode_progression::input;  // as in transcode_options
   bool drop_profile                 = false;                         // as in transcode_options
   uint64_t *dropped_profile         = nullptr;                       // as in transcode_options

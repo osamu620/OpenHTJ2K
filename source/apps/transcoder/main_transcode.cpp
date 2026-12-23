@@ -59,7 +59,8 @@ static void usage(const char *prog) {
       "      coded data of the code-blocks is copied and the packets written again, in the order of\n"
       "      -order, so the output decodes to the same image. -layers keep (default) or merge. A raw\n"
       "      input gives a raw codestream; a JP2/JPH input the same type of file (its boxes kept) or a\n"
-      "      raw codestream. Not with -jph_color_space, -partial or -Cmodes.\n"
+      "      raw codestream (not .jpx or .jpf). It uses one thread. Not with -jph_color_space,\n"
+      "      -partial or -Cmodes.\n"
       "  -jph_color_space RGB|YCC  the colour space a .jph file declares for a raw codestream with\n"
       "      three or four components: RGB = sRGB (default), YCC = sYCC, for components that are Y,\n"
       "      Cb, Cr (as in open_htj2k_enc). Not for a JP2 input, whose own colour box is kept.\n"
@@ -286,13 +287,24 @@ int main(int argc, char *argv[]) {
     std::string ext  = dot == std::string::npos ? "" : out_name.substr(dot);
     for (char &ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     open_htj2k::transcode_reorder_options ro;
+    if (ext == ".jpx" || ext == ".jpf") {
+      std::printf("ERROR: -keep_format writes a JP2 (.jp2) or JPH (.jph) file, or a raw codestream\n");
+      return EXIT_FAILURE;
+    }
     if (ext == ".jp2" || ext == ".jph") {
       // The file type of the input: the brand of its file type box ('jph ' or 'jp2 ').
-      const bool jph_in =
-          in_file && in.size() - 16 >= 24 && in[20] == 'j' && in[21] == 'p' && in[22] == 'h';
+      const bool jph_in = in_file && in.size() - 16 >= 24 && in[20] == 'j' && in[21] == 'p' && in[22] == 'h'
+                          && in[23] == ' ';
+      const bool jp2_in = in_file && in.size() - 16 >= 24 && in[20] == 'j' && in[21] == 'p' && in[22] == '2'
+                          && in[23] == ' ';
       const char *want = jph_in ? ".jph" : ".jp2";
       if (!in_file) {
         std::printf("ERROR: -keep_format writes a raw codestream for a raw one; write .j2c or .j2k\n");
+        return EXIT_FAILURE;
+      }
+      if (!jph_in && !jp2_in) {
+        std::printf("ERROR: -keep_format keeps JP2 and JPH files; %s is neither (write a raw codestream)\n",
+                    in_name.c_str());
         return EXIT_FAILURE;
       }
       if (ext != want) {
@@ -304,7 +316,6 @@ int main(int argc, char *argv[]) {
     }
     ro.input_padded    = !copy_input;
     ro.layers          = layers;
-    ro.num_threads     = opt.num_threads;
     ro.progression     = opt.progression;
     ro.drop_profile    = opt.drop_profile;
     ro.dropped_profile = &dropped_profile;
@@ -324,6 +335,10 @@ int main(int argc, char *argv[]) {
     }
     ofs.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
     ofs.close();
+    if (!ofs) {
+      std::printf("ERROR: cannot write %s\n", out_name.c_str());
+      return EXIT_FAILURE;
+    }
     print_dropped_profile(dropped_profile);
     const size_t in_size = in.size() - 16;
     const char *fmt      = to_part1 ? "HTJ2K" : "Part 1";

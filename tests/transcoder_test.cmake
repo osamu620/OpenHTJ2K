@@ -631,6 +631,27 @@ if(TARGET open_htj2k_transcode)
            "-DHEX=00000014667479706a703220000000006a703220;00000025786d6c203c6f726465722d746573743e;0000002c75756964000102030405060708090a0b0c0d0e0f"
            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_markers.cmake)
   set_tests_properties(tc_keep_jp2_boxes PROPERTIES LABELS transcoder)
+  # A JPH file likewise (order_boxes.jph: order_boxes.jp2 transcoded to HTJ2K, its boxes kept).
+  tc_add(keep_jph INPUT ${_tc_data}/order_boxes.jph OUT_EXT jph TRANS_ARGS "-keep_format@@-order@@RPCL")
+  add_test(NAME tc_keep_jph_boxes COMMAND ${CMAKE_COMMAND} -DTRANS=$<TARGET_FILE:open_htj2k_transcode>
+           -DINPUT=${_tc_data}/order_boxes.jph -DWORK=${_tc_work}/keep_jph_boxes -DOUT_EXT=jph
+           "-DTRANS_ARGS=-keep_format@@-order@@RPCL"
+           "-DHEX=00000014667479706a706820000000006a706820;00000025786d6c203c6f726465722d746573743e;0000002c75756964000102030405060708090a0b0c0d0e0f;ff50"
+           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/transcoder_markers.cmake)
+  set_tests_properties(tc_keep_jph_boxes PROPERTIES LABELS transcoder)
+  # A JPX file (order_boxes_jpx.jp2: order_boxes.jp2 with the brand 'jpx ') gives the codestream alone;
+  # .jpx and .jpf outputs are refused.
+  tc_add(keep_jpx_raw INPUT ${_tc_data}/order_boxes_jpx.jp2 TRANS_ARGS "-keep_format@@-order@@RPCL")
+  tc_add(keep_jpx_file_refused INPUT ${_tc_data}/order_boxes_jpx.jp2 MODE reject OUT_EXT jp2
+         TRANS_ARGS "-keep_format" PATTERN "keeps JP2 and JPH files")
+  tc_add(keep_jpx_ext_refused INPUT ${_tc_data}/order_boxes.jp2 MODE reject OUT_EXT jpx
+         TRANS_ARGS "-keep_format" PATTERN "writes a JP2 .*or a raw codestream")
+  # An output that cannot be written (no space left on /dev/full) is an error.
+  if(EXISTS /dev/full)
+    add_test(NAME tc_keep_write_error COMMAND open_htj2k_transcode -i ${CONFORMANCE_DATA_DIR}/p0_01.j2k
+             -o /dev/full -keep_format -order RPCL)
+    set_tests_properties(tc_keep_write_error PROPERTIES LABELS transcoder WILL_FAIL TRUE)
+  endif()
   # The options that change the format, and file types that do not fit.
   tc_add(keep_cmodes_refused INPUT ${CONFORMANCE_DATA_DIR}/ds0_ht_01_b11.j2k MODE reject
          TRANS_ARGS "-keep_format@@-Cmodes@@0" PATTERN "not with -keep_format")
