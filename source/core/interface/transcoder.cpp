@@ -895,7 +895,7 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
   const bool to_part1             = rev != nullptr;
   const transcode_options options = (fwd != nullptr) ? *fwd : transcode_options();
   const bool input_padded = same ? same->input_padded : to_part1 ? rev->input_padded : options.input_padded;
-  const unsigned num_threads = same ? same->num_threads : to_part1 ? rev->num_threads : options.num_threads;
+  const unsigned num_threads      = same ? 1 : to_part1 ? rev->num_threads : options.num_threads;
   const int32_t p1_style          = to_part1 ? rev->code_block_style : -1;
   const int32_t prog_order        = static_cast<int32_t>(same       ? same->progression
                                                          : to_part1 ? rev->progression
@@ -1315,7 +1315,8 @@ size_t transcode_impl(const uint8_t *in, size_t in_len, std::vector<uint8_t> &ou
     // same for small tiles (see j2k_tile::decode_inline()).
     uint64_t tile_bytes = 0;
     for (const tile_part_loc &loc : tile_parts[i]) tile_bytes += loc.bytes;
-    const bool inline_tile = tile_bytes < kInlineTileBytes;
+    // transcode_reorder() only copies the code-blocks, which costs less than any dispatch: every tile.
+    const bool inline_tile = keep_format || tile_bytes < kInlineTileBytes;
     ThreadPool::SingleThreadScope inline_scope(inline_tile);
 #endif
     // The input tile, with its packets parsed.  Nothing is decoded here.

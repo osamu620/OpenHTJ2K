@@ -84,7 +84,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       transcode_reorder_options o;
       o.input_padded    = padded;
       o.layers          = (o1 & 1) ? transcode_layers::merge : transcode_layers::keep;
-      o.num_threads     = (o0 & 0x40) ? 2 : 1;
       o.progression     = order;
       o.drop_profile    = drop_profile;
       o.dropped_profile = &dropped_profile;
