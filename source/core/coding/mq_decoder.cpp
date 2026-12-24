@@ -46,6 +46,16 @@ void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass)
   if (is_bypass) {
     t = 0;
   } else {
+#if !defined(CDP) && !defined(MQNAIVE)
+    in->seg          = byte_buffer + buf_pos;
+    in->len          = segment_length;
+    in->pos          = 1;
+    in->marker       = 0;
+    a64              = 1ull << 63;
+    const uint8_t b0 = segment_length ? in->seg[0] : 0xFF;
+    c64              = refill((static_cast<uint64_t>(b0) << 48 | 1ull << 47) << 7, *in);
+    return;
+#endif
     A = Areg_min;
     C = 0;
     fill_LSBs();
@@ -63,7 +73,57 @@ void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass)
   }
 }
 
+#if !defined(CDP) && !defined(MQNAIVE)
+  // Reads bytes into c until at least 40 bits lie ahead (BYTEIN), moving the sentinel below
+  // them.  After 0xFF, a byte above 0x8F is a marker and is never consumed: from it on, 1 bits
+  // are fed.  Past the segment's end, 0xFF bytes are read, so its end acts as a marker too.
+  // A byte after 0xFF holds 7 bits under a stuff bit that carries into the 0xFF; one whose
+  // stuff bit is set waits until every bit before it has been shifted into C, as C.3.4 adds
+  // it, since a carry seen sooner could change a decision.
+  #if defined(_MSC_VER)
+__declspec(noinline)
+  #else
+__attribute__((noinline))
+  #endif
+uint64_t
+mq_decoder::refill(uint64_t c, input &in) {
+  auto byte_at     = [&](uint32_t i) -> uint8_t { return i < in.len ? in.seg[i] : 0xFF; };
+  uint32_t &pos    = in.pos;
+  uint32_t &marker = in.marker;
+  int bits         = 47 - mq_fast::ctz64(c);
+  c &= c - 1;
+  while (bits < 40) {
+    if (marker) {
+      c += 0xFFull << (40 - bits);
+      bits += 8;
+      continue;
+    }
+    const uint8_t next = byte_at(pos);
+    if (byte_at(pos - 1) == 0xFF) {
+      if (next > 0x8F) {
+        marker = 1;
+        continue;
+      }
+      if ((next & 0x80) && bits >= 0) break;
+      c += static_cast<uint64_t>(next) << (41 - bits);
+      bits += 7;
+    } else {
+      c += static_cast<uint64_t>(next) << (40 - bits);
+      bits += 8;
+    }
+    pos++;
+  }
+  return c | 1ull << (47 - bits);
+}
+#endif
+
 void mq_decoder::init_states_for_all_contexts() {
+#if !defined(CDP) && !defined(MQNAIVE)
+  for (uint8_t i = 0; i < 19; i++) cx[i] = mq_fast::cx_of(0);
+  cx[0]  = mq_fast::cx_of(4 << 1);
+  cx[17] = mq_fast::cx_of(3 << 1);
+  cx[18] = mq_fast::cx_of(46 << 1);
+#endif
   for (uint8_t i = 0; i < 19; i++) {
     dynamic_table[0][i] = 0;
     dynamic_table[1][i] = 0;
