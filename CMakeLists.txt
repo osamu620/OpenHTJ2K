@@ -419,7 +419,7 @@ if(OPENHTJ2K_BUILD_APPS)
                $<IF:$<CONFIG:Debug>,open_htj2k_enc_dbg,open_htj2k_enc>)
   target_link_libraries(open_htj2k_enc PUBLIC open_htj2k PRIVATE openhtj2k_internal openhtj2k_imgio)
 
-  # Part 1 (EBCOT/MQ) -> HTJ2K transcoder (EXPERIMENTAL)
+  # Transcoder: Part 1 (EBCOT/MQ) <-> HTJ2K, or either format in another order
   add_executable(open_htj2k_transcode)
   target_include_directories(open_htj2k_transcode PUBLIC source/core/interface)
   add_subdirectory(source/apps/transcoder)

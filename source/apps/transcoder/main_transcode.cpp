@@ -26,7 +26,7 @@
 // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-// open_htj2k_transcode (EXPERIMENTAL): Part 1 (EBCOT/MQ) codestream -> HTJ2K codestream.
+// open_htj2k_transcode: Part 1 (EBCOT/MQ) <-> HTJ2K codestream, or either format in another order.
 
 #include <chrono>
 #include <cstdio>
@@ -46,14 +46,21 @@ static void usage(const char *prog) {
   std::printf(
       "Usage: %s -i <input> -o <output>\n"
       "  Transcodes a JPEG 2000 Part 1 (EBCOT/MQ) codestream into an HTJ2K (Part 15) codestream, or\n"
-      "  an HTJ2K codestream into a Part 1 one, with the same quantisation indices (EXPERIMENTAL).\n"
-      "  The direction is that of the input: HTJ2K if its main header has a CAP marker segment for\n"
-      "  Part 15 or an HT code-block style, Part 1 otherwise.\n"
+      "  an HTJ2K codestream into a Part 1 one, with the same quantisation indices; with -keep_format,\n"
+      "  either format into itself in another progression order. The direction is that of the input:\n"
+      "  HTJ2K if its main header has a CAP marker segment for Part 15 or an HT code-block style,\n"
+      "  Part 1 otherwise.\n"
       "  -i  input: raw codestream (.j2c / .j2k / .jhc) or JP2/JPH file, found by its signature\n"
       "  -o  output: raw codestream (.j2c / .j2k / .jhc), or for a Part 1 input a JPH file (.jph).\n"
       "      An HTJ2K input gives a raw Part 1 codestream. For a JP2 input the .jph file\n"
       "      keeps the boxes of the input (colour, resolution, XML, ...); for a raw codestream they\n"
       "      are made as open_htj2k_enc makes them (sRGB for 3 or more components, else grayscale)\n"
+      "  -keep_format  keep the format of the input (Part 1 stays Part 1, HTJ2K stays HTJ2K): the\n"
+      "      coded data of the code-blocks is copied and the packets written again, in the order of\n"
+      "      -order, so the output decodes to the same image. -layers keep (default) or merge. A raw\n"
+      "      input gives a raw codestream; a JP2/JPH input the same type of file (its boxes kept) or a\n"
+      "      raw codestream (not .jpx or .jpf). It uses one thread. Not with -jph_color_space,\n"
+      "      -partial or -Cmodes.\n"
       "  -jph_color_space RGB|YCC  the colour space a .jph file declares for a raw codestream with\n"
       "      three or four components: RGB = sRGB (default), YCC = sYCC, for components that are Y,\n"
       "      Cb, Cr (as in open_htj2k_enc). Not for a JP2 input, whose own colour box is kept.\n"
@@ -71,11 +78,12 @@ static void usage(const char *prog) {
       "      so the output can be transcoded back with the same layers. A decode of fewer layers\n"
       "      shows a block only from the layer that holds its last cleanup pass on. Needs -partial\n"
       "      refine. HTJ2K input: keep = the layers of the input (default), the placeholder passes\n"
-      "      becoming the Part 1 passes they stand for; merge = one quality layer.\n"
+      "      becoming the Part 1 passes they stand for; merge = one quality layer. -keep_format:\n"
+      "      keep = the layers of the input (default); merge = one quality layer.\n"
       "  -Cmodes 0|<flags joined by '|'>  HTJ2K input only: the Part 1 code-block switches of the\n"
       "      output, BYPASS, RESET, RESTART, CAUSAL, ERTERM, SEGMARK (e.g. -Cmodes \"BYPASS|ERTERM\");\n"
       "      0 = none. By default those of the input's code-block style (CAUSAL for HT blocks).\n"
-      "  -order LRCP|RLCP|RPCL|PCRL|CPRL  the progression order of the output (both directions). By\n"
+      "  -order LRCP|RLCP|RPCL|PCRL|CPRL  the progression order of the output (all three ways). By\n"
       "      default that of the input. Refused for an input that declares a profile other than\n"
       "      Profile 0 or 1 (digital cinema, broadcast, IMF, a PRF marker, ...), which may require an\n"
       "      order of its own, unless -drop_profile is given.\n"
@@ -91,6 +99,24 @@ static void usage(const char *prog) {
       prog);
 }
 
+// The warning for a profile that -drop_profile dropped (0: none).
+static void print_dropped_profile(uint64_t dropped_profile) {
+  if (dropped_profile == UINT64_MAX)
+    std::printf(
+        "WARNING: the input's profile (a PRF profile past 64 bits) was dropped (-drop_profile): the output "
+        "declares no profile and may not meet the requirements of that profile\n");
+  else if (dropped_profile >= 4096)
+    std::printf(
+        "WARNING: the input's profile (PRF profile %llu) was dropped (-drop_profile): the output declares "
+        "no profile and may not meet the requirements of that profile\n",
+        static_cast<unsigned long long>(dropped_profile));
+  else if (dropped_profile != 0)
+    std::printf(
+        "WARNING: the input's profile (Rsiz 0x%04X) was dropped (-drop_profile): the output declares no "
+        "profile and may not meet the requirements of that profile\n",
+        static_cast<unsigned>(dropped_profile));
+}
+
 int main(int argc, char *argv[]) {
   open_htj2k_apps::install_library_message_printer();
   std::string in_name, out_name;
@@ -103,6 +129,8 @@ int main(int argc, char *argv[]) {
   bool copy_input                            = false;
   // The options that are for one direction only, to refuse them for the other.
   bool cmodes_set = false, partial_set = false, cs_set = false;
+  bool keep_format                    = false;
+  open_htj2k::transcode_layers layers = open_htj2k::transcode_layers::keep;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
       usage(argv[0]);
@@ -138,6 +166,8 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
       }
       opt.progression = opt1.progression = k;
+    } else if (std::strcmp(argv[i], "-keep_format") == 0) {
+      keep_format = true;
     } else if (std::strcmp(argv[i], "-drop_profile") == 0) {
       opt.drop_profile = opt1.drop_profile = true;
     } else if (std::strcmp(argv[i], "-copy_input") == 0) {
@@ -158,9 +188,9 @@ int main(int argc, char *argv[]) {
     } else if (std::strcmp(argv[i], "-layers") == 0 && i + 1 < argc) {
       const char *v = argv[++i];
       if (std::strcmp(v, "keep") == 0) {
-        opt.layers = opt1.layers = open_htj2k::transcode_layers::keep;
+        opt.layers = opt1.layers = layers = open_htj2k::transcode_layers::keep;
       } else if (std::strcmp(v, "merge") == 0) {
-        opt.layers = opt1.layers = open_htj2k::transcode_layers::merge;
+        opt.layers = opt1.layers = layers = open_htj2k::transcode_layers::merge;
       } else {
         std::printf("ERROR: -layers takes merge or keep, not %s\n", v);
         return EXIT_FAILURE;
@@ -244,6 +274,80 @@ int main(int argc, char *argv[]) {
     std::printf("ERROR: -drop_profile goes with -order\n");
     return EXIT_FAILURE;
   }
+  // A file: the JP2/JPH signature box.
+  const bool in_file = in.size() - 16 >= 12 && in[0] == 0 && in[1] == 0 && in[2] == 0 && in[3] == 12
+                       && in[4] == 'j' && in[5] == 'P' && in[6] == ' ' && in[7] == ' ';
+  if (keep_format) {
+    if (partial_set || cs_set || cmodes_set) {
+      std::printf(
+          "ERROR: -partial, -jph_color_space and -Cmodes change the format; not with -keep_format\n");
+      return EXIT_FAILURE;
+    }
+    const size_t dot = out_name.find_last_of('.');
+    std::string ext  = dot == std::string::npos ? "" : out_name.substr(dot);
+    for (char &ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    open_htj2k::transcode_reorder_options ro;
+    if (ext == ".jpx" || ext == ".jpf") {
+      std::printf("ERROR: -keep_format writes a JP2 (.jp2) or JPH (.jph) file, or a raw codestream\n");
+      return EXIT_FAILURE;
+    }
+    if (ext == ".jp2" || ext == ".jph") {
+      // The file type of the input: the brand of its file type box ('jph ' or 'jp2 ').
+      const bool jph_in = in_file && in.size() - 16 >= 24 && in[20] == 'j' && in[21] == 'p' && in[22] == 'h'
+                          && in[23] == ' ';
+      const bool jp2_in = in_file && in.size() - 16 >= 24 && in[20] == 'j' && in[21] == 'p' && in[22] == '2'
+                          && in[23] == ' ';
+      const char *want = jph_in ? ".jph" : ".jp2";
+      if (!in_file) {
+        std::printf("ERROR: -keep_format writes a raw codestream for a raw one; write .j2c or .j2k\n");
+        return EXIT_FAILURE;
+      }
+      if (!jph_in && !jp2_in) {
+        std::printf("ERROR: -keep_format keeps JP2 and JPH files; %s is neither (write a raw codestream)\n",
+                    in_name.c_str());
+        return EXIT_FAILURE;
+      }
+      if (ext != want) {
+        std::printf("ERROR: -keep_format keeps the file type of %s; write %s (or a raw codestream)\n",
+                    in_name.c_str(), want);
+        return EXIT_FAILURE;
+      }
+      ro.file_output = true;
+    }
+    ro.input_padded    = !copy_input;
+    ro.layers          = layers;
+    ro.progression     = opt.progression;
+    ro.drop_profile    = opt.drop_profile;
+    ro.dropped_profile = &dropped_profile;
+    std::vector<uint8_t> out;
+    const auto t0 = std::chrono::high_resolution_clock::now();
+    try {
+      open_htj2k::transcode_reorder(in.data(), in.size() - 16, out, ro);
+    } catch (std::exception &exc) {
+      std::printf("ERROR: transcoding failed: %s\n", exc.what());
+      return EXIT_FAILURE;
+    }
+    const auto t1 = std::chrono::high_resolution_clock::now();
+    std::ofstream ofs(out_name, std::ios::out | std::ios::binary);
+    if (!ofs) {
+      std::printf("ERROR: cannot create %s\n", out_name.c_str());
+      return EXIT_FAILURE;
+    }
+    ofs.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
+    ofs.close();
+    if (!ofs) {
+      std::printf("ERROR: cannot write %s\n", out_name.c_str());
+      return EXIT_FAILURE;
+    }
+    print_dropped_profile(dropped_profile);
+    const size_t in_size = in.size() - 16;
+    const char *fmt      = to_part1 ? "HTJ2K" : "Part 1";
+    std::printf("Input (%s)%*s= %zu bytes\nOutput (%s)%*s= %zu bytes (%.1f%% of input)\n", fmt,
+                to_part1 ? 4 : 3, "", in_size, fmt, to_part1 ? 3 : 2, "", out.size(),
+                100.0 * static_cast<double>(out.size()) / static_cast<double>(in_size));
+    std::printf("elapsed time %.3f [ms]\n", std::chrono::duration<double, std::milli>(t1 - t0).count());
+    return EXIT_SUCCESS;
+  }
   if (to_part1 && (partial_set || cs_set)) {
     std::printf("ERROR: -partial and -jph_color_space are for a Part 1 input; %s is HTJ2K\n",
                 in_name.c_str());
@@ -294,20 +398,7 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
-  if (dropped_profile == UINT64_MAX)
-    std::printf(
-        "WARNING: the input's profile (a PRF profile past 64 bits) was dropped (-drop_profile): the output "
-        "declares no profile and may not meet the requirements of that profile\n");
-  else if (dropped_profile >= 4096)
-    std::printf(
-        "WARNING: the input's profile (PRF profile %llu) was dropped (-drop_profile): the output declares "
-        "no profile and may not meet the requirements of that profile\n",
-        static_cast<unsigned long long>(dropped_profile));
-  else if (dropped_profile != 0)
-    std::printf(
-        "WARNING: the input's profile (Rsiz 0x%04X) was dropped (-drop_profile): the output declares no "
-        "profile and may not meet the requirements of that profile\n",
-        static_cast<unsigned>(dropped_profile));
+  print_dropped_profile(dropped_profile);
   const size_t in_size = in.size() - 16;
   if (to_part1) {
     std::printf("Input (HTJ2K)    = %zu bytes\nOutput (Part 1)  = %zu bytes (%.1f%% of input)\n", in_size,

@@ -1,5 +1,6 @@
-// Fuzz target: the transcoder (transcoder.hpp), Part 1 -> HTJ2K and HTJ2K -> Part 1, on an
-// untrusted codestream.  The direction follows the input, as in open_htj2k_transcode.
+// Fuzz target: the transcoder (transcoder.hpp), Part 1 -> HTJ2K and HTJ2K -> Part 1, or either format
+// into itself in another order (transcode_reorder()), on an untrusted codestream.  The direction
+// follows the input, as in open_htj2k_transcode.
 //
 // Input = the codestream, then 4 option bytes (fuzz_common.hpp says why they come last):
 //   o0   bits0-1 partial plane (keep, drop, refine), bit2 layers keep (Part 1 -> HTJ2K),
@@ -10,7 +11,8 @@
 //        CPRL, 6 and 7 values outside the enumeration, which must be refused), bit5 drop_profile
 //   o2   code-block style for HTJ2K -> Part 1
 //   o3   bit0 decode the output, bit1 transcode the output back, bit2 decode that too,
-//        bit3 transcode back in the order of o1 too
+//        bit3 transcode back in the order of o1 too, bit4 keep the format (transcode_reorder(),
+//        with the order and drop_profile of o1, o1 bit0 for layers merge and o0 bit3 for a file)
 #include <cstdint>
 #include <exception>
 #include <vector>
@@ -78,7 +80,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   }
   std::vector<uint8_t> out;
   try {
-    if (to_part1) {
+    if (o3 & 0x10) {
+      transcode_reorder_options o;
+      o.input_padded    = padded;
+      o.layers          = (o1 & 1) ? transcode_layers::merge : transcode_layers::keep;
+      o.progression     = order;
+      o.drop_profile    = drop_profile;
+      o.dropped_profile = &dropped_profile;
+      o.file_output     = (o0 & 8) != 0;
+      transcode_reorder(in.data(), len, out, o);
+    } else if (to_part1) {
       transcode_to_part1_options o;
       o.input_padded = padded;
       o.layers       = (o1 & 1) ? transcode_layers::merge : transcode_layers::keep;

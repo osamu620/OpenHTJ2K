@@ -1,18 +1,25 @@
-# `open_htj2k_transcode` — transcoder CLI reference (experimental)
+# `open_htj2k_transcode` — transcoder CLI reference
 
-Converts a JPEG 2000 Part 1 (EBCOT/MQ) codestream or JP2 file into an HTJ2K
-(Part 15) codestream or JPH file, and an HTJ2K codestream back into a Part 1
-codestream, **without decoding the image**. The code-blocks are decoded to their
-quantisation indices and the same indices are coded again with the other block
-coder. There is no inverse or forward wavelet transform, no re-quantisation and
-no colour transform, so the transcoding is fast, adds no loss, and a decoder
-reconstructs from the output the same image it reconstructs from the input
-(exceptions below).
+Transcodes JPEG 2000 codestreams **without decoding the image**, in three ways:
 
-The direction is that of the input: an HTJ2K input (a CAP marker segment for
-Part 15, or a code-block style with the HT bit) becomes Part 1, anything else
-becomes HTJ2K. See [HTJ2K to Part 1](#htj2k-to-part-1) for the second
-direction.
+- a Part 1 (EBCOT/MQ) codestream or JP2 file into an HTJ2K (Part 15)
+  codestream or JPH file,
+- an HTJ2K codestream into a Part 1 codestream,
+- either format into itself in another progression order (`-keep_format`).
+
+To change the format, the code-blocks are decoded to their quantisation indices
+and the same indices are coded again with the other block coder. To keep it,
+the coded data of the code-blocks is copied as it is, and only the packets are
+written again. There is no inverse or forward wavelet transform, no
+re-quantisation and no colour transform, so the transcoding is fast, adds no
+loss, and a decoder reconstructs from the output the same image it
+reconstructs from the input (exceptions below).
+
+Without `-keep_format` the direction is that of the input: an HTJ2K input (a
+CAP marker segment for Part 15, or a code-block style with the HT bit) becomes
+Part 1, anything else becomes HTJ2K. See [HTJ2K to Part 1](#htj2k-to-part-1)
+for the second direction and [Reordering without changing the
+format](#reordering-without-changing-the-format) for the third.
 
 Full runtime help: `open_htj2k_transcode -h`.
 
@@ -27,10 +34,23 @@ open_htj2k_transcode -i <input> -o <output> [options...]
 - `-o` output: for a Part 1 input, a raw codestream (`.j2c` / `.jhc`) or a JPH
   file (`.jph`); a `.jp2` output is refused, since an HT codestream does not
   belong in a JP2 file. For an HTJ2K input, a raw Part 1 codestream (`.j2c` /
-  `.j2k`); `.jph` and `.jp2` are refused.
+  `.j2k`); `.jph` and `.jp2` are refused. With `-keep_format`, a raw codestream
+  for a raw input, and for a JP2 or JPH input either a raw codestream or a file
+  of the input's type (`.jp2` for a JP2 file, `.jph` for a JPH file); `.jpx`
+  and `.jpf` are refused, and so is a file output for an input whose brand is
+  neither `jp2 ` nor `jph ` (a JPX file, for example).
 
 ## Options
 
+- `-keep_format`
+  - Keep the format of the input: a Part 1 codestream stays Part 1, an HTJ2K
+    codestream stays HTJ2K. With `-order` the packets are written in another
+    order; with `-layers merge` in one quality layer; without either the output
+    is the input written again (POC and PPM/PPT gone, one tile-part per tile,
+    PLT and TLM written again). See [Reordering without changing the
+    format](#reordering-without-changing-the-format).
+  - `-jph_color_space`, `-partial` and `-Cmodes`, which are about the format
+    of the output, are refused with it.
 - `-jph_color_space RGB|YCC` (Part 1 input)
   - The colour space a `.jph` file declares when the input is a raw codestream
     with three or four components: `RGB` is sRGB (the default), `YCC` is sYCC,
@@ -55,13 +75,16 @@ open_htj2k_transcode -i <input> -o <output> [options...]
   - HTJ2K input: `keep` (default) keeps the layers of the input, the
     placeholder passes becoming the Part 1 passes they stand for; `merge` writes
     one quality layer. See [HTJ2K to Part 1](#htj2k-to-part-1).
+  - With `-keep_format`: `keep` (default) keeps the layers of the input as they
+    are; `merge` puts all the passes of each code-block in one quality layer.
+    Neither changes the image.
 - `-Cmodes 0|<switches joined by '|'>` (HTJ2K input)
   - The Part 1 code-block style switches of the output: `BYPASS`, `RESET`,
     `RESTART`, `CAUSAL`, `ERTERM`, `SEGMARK` (for example
     `-Cmodes "BYPASS|ERTERM"`), or `0` for none. By default those of the input's
     code-block style: CAUSAL for HT code-blocks, all six for the Part 1
     code-blocks of a mixed codestream.
-- `-order LRCP|RLCP|RPCL|PCRL|CPRL` (both directions)
+- `-order LRCP|RLCP|RPCL|PCRL|CPRL` (all three ways)
   - The progression order of the output, in the COD of the main header and of
     any tile-part header. By default that of the input's COD. See
     [Progression order](#progression-order).
@@ -79,7 +102,9 @@ open_htj2k_transcode -i <input> -o <output> [options...]
     change.
 - `-num_threads N`
   - Worker threads for the code-block loop. `0` (default) uses all hardware
-    threads, `1` none. The output is identical for every `N`.
+    threads, `1` none. The output is identical for every `N`. With
+    `-keep_format` the transcoder uses no worker threads, whatever `N` is:
+    copying the code-blocks costs less than handing them out.
 - `-copy_input`
   - The library copies the input before it reads it, which takes memory the
     size of the input more. The output is the same. By default the input is
@@ -110,6 +135,12 @@ open_htj2k_transcode -i ht.j2c -o back.j2k -Cmodes "RESTART|ERTERM"
 
 # An HTJ2K file (codestream or JPH) to a Part 1 codestream with one layer
 open_htj2k_transcode -i in.jph -o out.j2k -layers merge
+
+# A Part 1 codestream in another order, still Part 1, with its layers
+open_htj2k_transcode -i in.j2k -o out.j2k -keep_format -order RPCL
+
+# A JPH file in another order, still a JPH file, in one quality layer
+open_htj2k_transcode -i in.jph -o out.jph -keep_format -order PCRL -layers merge
 ```
 
 The tool prints the sizes and the time, and for a Part 1 input how many
@@ -395,6 +426,45 @@ code-block (MULTIHT), Part 2 DFS or ATK marker segments, a CAP marker segment
 with capabilities besides Part 15, and a code-block that would take more than
 65535 bytes with the Part 1 block coder.
 
+## Reordering without changing the format
+
+With `-keep_format` a Part 1 codestream stays a Part 1 codestream and an HTJ2K
+codestream stays an HTJ2K codestream (the library's `transcode_reorder()`).
+The code-blocks are not decoded: each keeps its coded data, coding passes and
+missing MSBs as they are, and the packets are written again from them, in the
+order of `-order`. The output therefore decodes to exactly the image of the
+input, in every order, and layer by layer with `-layers keep`, the default:
+each packet gives each code-block the passes it gave it in the input. With
+`-layers merge` all the passes of a code-block go into the one quality layer,
+which also changes nothing in the full image.
+
+- **Header.** The code-block style, Rsiz, and the CAP, CPF and PRF marker
+  segments are kept as they are; `-order` changes the COD of the main header
+  and of any tile-part header, and `-layers merge` its number of layers.
+- **Profiles.** `-order` is refused for a profile as without `-keep_format`
+  (see [Progression order](#progression-order)); `-drop_profile` drops it from
+  Rsiz, and from the CPF or the PRF marker segment.
+- **What is written again.** As in the other two ways: POC marker segments are
+  not written, the packet headers of PPM and PPT marker segments go into the
+  packets, each tile is one tile-part, PLT and TLM are written again, and SOP
+  and EPH markers are kept. So the output is not the input byte for byte even
+  in the input's order; a digital cinema codestream, whose tile-parts follow
+  its components, is refused with `-order` (or loses its profile with
+  `-drop_profile`).
+- **HTJ2K.** An HT code-block keeps its placeholder passes. A codestream that
+  mixes HT and Part 1 code-blocks keeps them as they are, each with its own
+  segments. A code-block of more than one HT set (MULTIHT) is refused, as in
+  the other direction.
+- **Files.** A JP2 or JPH input gives a file of the same type when the output
+  is named so: the signature, the file type box and the other boxes are kept
+  as they are, only the codestream changes. It gives the codestream alone
+  for a `.j2c` or `.j2k` output. Two kinds of box are not kept as they should
+  be, as for the JPH output of a Part 1 input: a second codestream box is left
+  out, and a codestream index box (`cidx`) is copied unchanged although its
+  offsets belong to the input's codestream. A JPX file (brand `jpx `), which
+  can hold several codestreams, gives the codestream alone; `.jpx` and `.jpf`
+  outputs are refused.
+
 ## Memory and limits
 
 The input and the output are held whole in memory. The tiles are transcoded one
@@ -493,11 +563,23 @@ if (open_htj2k::transcode_input_is_htj2k(in.data(), in.size() - 16))
   open_htj2k::transcode_htj2k_to_part1(in.data(), in.size() - 16, out, opt1);
 ```
 
+The same format, in another order:
+
+```cpp
+open_htj2k::transcode_reorder_options ro;
+ro.input_padded = true;
+ro.progression  = open_htj2k::transcode_progression::rpcl;
+ro.layers       = open_htj2k::transcode_layers::keep;  // default; merge: one layer
+ro.file_output  = false;  // true: a JP2/JPH input gives the same file, its boxes kept
+open_htj2k::transcode_reorder(in.data(), in.size() - 16, out, ro);  // Part 1 or HTJ2K, as the input
+```
+
 ## Tests
 
 `ctest -L transcoder` runs the transcoder tests (decode-compare round trips on
 the Part 1 and HTJ2K conformance streams and on streams made with
 `open_htj2k_enc`, in both layer modes and both directions; Part 1 to HTJ2K and
-back, byte for byte for codestreams of the encoder; marker and colour-space
-checks, refused inputs, a fuzzer-found stream). They are built with
+back, byte for byte for codestreams of the encoder; `-keep_format` in both
+formats, the five orders and both layer modes, decoded as the input; marker and
+colour-space checks, refused inputs, a fuzzer-found stream). They are built with
 the rest of the tests.
