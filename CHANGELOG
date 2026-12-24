@@ -17,6 +17,18 @@
   other two transcoding ways write, whose output is unchanged.
 - Transcoder: no longer labelled experimental.
 
+## Performance
+- Decoder: Part 1 (EBCOT) code-blocks decode faster. The MQ decoder makes each
+  decision without a branch on the symbol or on renormalisation, reads up to
+  47 bits ahead, and keeps each context's Qe beside its state; the cleanup
+  pass takes the run-length decisions of a run of empty columns that are
+  certain to be 0 in one step. With one thread on an Intel Xeon (2.1 GHz,
+  AVX-512) VM, GCC 13 builds decode eight Part 1 test codestreams (1024 and
+  2048 px; 5/3 lossless and 9/7 lossy) in 27% to 39% less time. HTJ2K
+  code-blocks are not affected. Decoded output is identical, except that a
+  corrupt code-block whose bytes are not a valid MQ codeword can decode to
+  other wrong samples than before.
+
 ## Fixed
 - Transcoder: `-order` with `-drop_profile` no longer stops with "the main
   header changed its length" when the main header already has the requested order
