@@ -1240,6 +1240,8 @@ size_t openhtj2k_encoder_impl::invoke_internal() {
     uint8_t eoc[2] = {0xFF, 0xD9};
     dst.write(reinterpret_cast<const char *>(eoc), 2);
     dst.close();
+    // Set by a failed open, write or close alike (a missing directory, no space left).
+    if (!dst) open_htj2k::detail::fail("cannot write the output file %s", this->outfile.c_str());
   }
   return codestream_size;
 }
@@ -1457,6 +1459,8 @@ size_t openhtj2k_encoder_impl::invoke_line_based_stream(
     uint8_t eoc[2] = {0xFF, 0xD9};
     dst.write(reinterpret_cast<const char *>(eoc), 2);
     dst.close();
+    // Set by a failed open, write or close alike (a missing directory, no space left).
+    if (!dst) open_htj2k::detail::fail("cannot write the output file %s", this->outfile.c_str());
   }
   return codestream_size;
 }

@@ -10,6 +10,12 @@
 - `open_htj2k_transcode` reports an output file that it cannot write in full (no
   space left, for example) and exits with an error. It printed the sizes and
   exited with 0.
+- `open_htj2k_enc` and `open_htj2k_dec` do so too: an output file that cannot be
+  written in full is an error, and so is an encoder output file that cannot be
+  opened (in a directory that does not exist, for example). Both printed their
+  statistics and exited with 0. In the library, `invoke_line_based()` and
+  `invoke_line_based_stream()` of the encoder throw an exception that names the
+  file when they write to a file; encodes to a buffer are unchanged.
 
 # [0.32.0] - 2026-12-19
 

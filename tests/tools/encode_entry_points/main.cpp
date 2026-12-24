@@ -27,7 +27,8 @@
 // origin; 23-bit reversible samples; Qfactor 0; 30 magnitude bit-planes; derived
 // quantization at 20 and 29 levels; Rsiz with PRCL;
 // RPCL and PCRL refused for subsampling factors that are not powers of two (CPRL takes any);
-// and out-of-range parameters, which both entry points must refuse with an exception.
+// and out-of-range parameters, which both entry points must refuse with an exception.  An
+// output file that cannot be written must end in an exception that names it.
 //
 // Usage: encode_entry_points [-v]
 // Exits 0 when every case passes.
@@ -418,9 +419,10 @@ std::vector<std::vector<int32_t>> spec_planes(const Spec &k) {
   return planes;
 }
 
-// Throws whatever the encoder throws.
+// Throws whatever the encoder throws.  With a file name the output goes to that file, and the
+// result is empty.
 std::vector<uint8_t> spec_encode(const Spec &k, const std::vector<std::vector<int32_t>> &src,
-                                 bool streaming) {
+                                 bool streaming, const char *fname = nullptr) {
   open_htj2k::siz_params siz;
   siz.Rsiz   = 0;
   siz.Xsiz   = k.w + k.ox;
@@ -458,8 +460,8 @@ std::vector<uint8_t> spec_encode(const Spec &k, const std::vector<std::vector<in
   if (!streaming)
     for (auto &p : planes) input.push_back(p.data());
   std::vector<uint8_t> out;
-  open_htj2k::openhtj2k_encoder enc("", input, siz, cod, qcd, k.qfactor, false, 0, 1);
-  enc.set_output_buffer(out);
+  open_htj2k::openhtj2k_encoder enc(fname ? fname : "", input, siz, cod, qcd, k.qfactor, false, 0, 1);
+  if (fname == nullptr) enc.set_output_buffer(out);
   if (streaming) {
     // Component c takes its row y / (YRsiz[c] / YRsiz[0]), as the command line's readers give it.
     enc.invoke_line_based_stream([&](uint32_t y, int32_t **rows, uint16_t nc) {
@@ -971,6 +973,31 @@ int main(int argc, char *argv[]) {
       b.apply(k);
       std::string what = std::string(b.what) + " (refused)";
       edge(what.c_str(), k, 0, true, true);
+    }
+  }
+  {
+    // Output files that cannot be written: one in a directory that does not exist, and /dev/full
+    // (Linux: it opens, and every write fails with "no space left").
+    Spec k;
+    const auto planes = spec_planes(k);
+    for (const char *fname : {"no_such_directory/out.j2c", "/dev/full"}) {
+      if (fname[0] == '/') {
+        FILE *fp = fopen(fname, "r+b");
+        if (fp == nullptr) continue;
+        fclose(fp);
+      }
+      for (bool streaming : {false, true}) {
+        bool named = false;
+        try {
+          spec_encode(k, planes, streaming, fname);
+        } catch (std::exception &ex) {
+          named = strstr(ex.what(), fname) != nullptr;
+        }
+        const std::string what = std::string("output file ") + fname
+                                 + (streaming ? ", streaming" : ", buffered")
+                                 + ": an exception that names it";
+        check(what.c_str(), named);
+      }
     }
   }
 
