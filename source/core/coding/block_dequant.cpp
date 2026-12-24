@@ -38,7 +38,7 @@ static void j2k_dequant_rev_scalar(const int32_t *sample_buf, size_t blksampl_st
                                    uint32_t band_stride, uint32_t width, uint32_t height, int32_t M_b,
                                    uint8_t ROIshift) {
   const int32_t pLSB  = 31 - M_b;
-  const uint32_t mask = UINT32_MAX >> (M_b + 1);
+  const uint32_t mask = static_cast<uint32_t>(INT32_MAX) >> M_b;
   assert(pLSB >= 0);
 
   for (uint32_t y = 0; y < height; y++) {
@@ -82,7 +82,7 @@ void j2k_dequant(const int32_t *sample_buf, size_t blksampl_stride, sprec_t *ban
                  uint32_t width, uint32_t height, int32_t M_b, uint8_t ROIshift, uint8_t transformation,
                  float stepsize, bool dequant_i32) {
   const int32_t pLSB  = 31 - M_b;
-  const uint32_t mask = UINT32_MAX >> (M_b + 1);
+  const uint32_t mask = static_cast<uint32_t>(INT32_MAX) >> M_b;
 
   // Direct float scale factor: the decoded magnitude is in Q(31-M_b) fixed-point
   // and the subband sample must be in Q(FRACBITS).

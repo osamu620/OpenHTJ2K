@@ -2943,7 +2943,7 @@ j2k_resolution::~j2k_resolution() {
 void j2k_resolution::create_subbands(element_siz &p0, element_siz &p1, uint8_t NL, uint8_t transformation,
                                      std::vector<uint8_t> &exponents, std::vector<uint16_t> &mantissas,
                                      uint8_t num_guard_bits, uint8_t qstyle, uint8_t bitdepth,
-                                     bool line_based, const DFS_marker *dfs) {
+                                     uint8_t Cmodes, bool line_based, const DFS_marker *dfs) {
   // Flat array of j2k_subband objects (single allocation, placement-new'd).
   // Build into a local pointer under a guard so partial construction unwinds
   // cleanly if any j2k_subband(...) throws; subbands stays nullptr on failure.
@@ -3052,14 +3052,19 @@ void j2k_resolution::create_subbands(element_siz &p0, element_siz &p1, uint8_t N
     }
     // Number of magnitude bit-planes (E-2).  A decoded sample holds them below its sign
     // bit with at least one bit to spare under the lowest (the reconstruction point), and
-    // the block decoders and dequantization shift by these counts: at most 30 fit.
+    // the block decoders and dequantization shift by these counts: at most 30 fit.  An
+    // irreversible subband of Part 1 code-blocks may have 31, without that spare bit: a
+    // sample decoded down to the lowest one is then reconstructed at the lower end of its
+    // quantization interval, not at the middle.  The HT block decoder needs the spare bit.
     const int32_t num_mag_bitplanes = static_cast<int32_t>(epsilon_b) + num_guard_bits - 1;
-    if (num_mag_bitplanes < 0 || num_mag_bitplanes > 30) {
+    const int32_t max_mag_bitplanes = (transformation != 1 && (Cmodes & (HT | HT_MIXED)) == 0) ? 31 : 30;
+    if (num_mag_bitplanes < 0 || num_mag_bitplanes > max_mag_bitplanes) {
       open_htj2k::detail::fail(
           "A subband of resolution %u has %d magnitude bit-planes (exponent %u, %u guard bits); "
-          "0 to 30 are supported.",
+          "0 to %d are supported.",
           static_cast<unsigned>(index), static_cast<int>(num_mag_bitplanes),
-          static_cast<unsigned>(epsilon_b), static_cast<unsigned>(num_guard_bits));
+          static_cast<unsigned>(epsilon_b), static_cast<unsigned>(num_guard_bits),
+          static_cast<int>(max_mag_bitplanes));
     }
     M_b = static_cast<uint8_t>(num_mag_bitplanes);
     new (&raw[i]) j2k_subband(spos0, spos1, b, transformation, R_b, epsilon_b, mantissa_b, M_b, delta,
@@ -4364,7 +4369,7 @@ void j2k_tile_component::create_resolutions(uint16_t numlayers, bool line_based,
     raw[r].normalizing_upshift   = nshift[r + 1];
     raw[r].create_subbands(this->pos0, this->pos1, this->NL, this->transformation, this->exponents,
                            this->mantissas, this->num_guard_bits, this->quantization_style, this->bitdepth,
-                           skip_alloc, this->dfs_info);
+                           this->Cmodes, skip_alloc, this->dfs_info);
 #ifdef OPENHTJ2K_THREAD
     if (pool && pool->num_threads() > 1) {
       results.emplace_back(pool->enqueue([r, raw, numlayers, decoder, this] {
