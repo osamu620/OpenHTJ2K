@@ -606,8 +606,8 @@ class j2k_resolution : public j2k_region {
   OPENHTJ2K_MAYBE_UNUSED uint8_t get_index() const { return index; }
   void create_subbands(element_siz &p0, element_siz &p1, uint8_t NL, uint8_t transformation,
                        std::vector<uint8_t> &exponents, std::vector<uint16_t> &mantissas,
-                       uint8_t num_guard_bits, uint8_t qstyle, uint8_t bitdepth, bool line_based = false,
-                       const DFS_marker *dfs = nullptr);
+                       uint8_t num_guard_bits, uint8_t qstyle, uint8_t bitdepth, uint8_t Cmodes,
+                       bool line_based = false, const DFS_marker *dfs = nullptr);
   void create_precincts(element_siz PP, uint16_t num_layers, element_siz codeblock_size, uint8_t Cmodes,
                         bool decoder = false);
 

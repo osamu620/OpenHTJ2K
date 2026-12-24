@@ -112,7 +112,7 @@ EBCOT_FORCE_INLINE void sigprop_sample(mq_decoder &mq, const pass_setup &st, uin
 // One sample of the magnitude refinement pass: coded if it was significant before
 // this bit-plane (σ = 1, π = 0).  The marker from the previous bit-plane sits at
 // bit p (old_marker); it is replaced by the decoded bit and the new marker goes to
-// bit p - 1.  With half == 0 this is a plain OR of the decoded bit.
+// bit p - 1.  With half == 0 there is no new marker.
 template <bool Raw>
 EBCOT_FORCE_INLINE void magref_sample(mq_decoder &mq, const pass_setup &st, uint32_t &w, uint32_t todo,
                                       int32_t *col, uint32_t i, uint8_t p, int32_t half,
@@ -182,7 +182,9 @@ EBCOT_PASS_NOINLINE void decode_sigprop(j2k_codeblock *block, uint8_t p, int32_t
 template <bool Raw, bool Full>
 EBCOT_FORCE_INLINE void magref_stripe(mq_decoder &mq, const pass_setup &st, uint32_t *wp, int32_t *sp,
                                       uint32_t rows, uint8_t p, int32_t half) {
-  const int32_t old_marker = half << 1;
+  // Bit p holds the marker of the bit-plane above, or 0 where none was set (ROI shift).
+  // It is cleared at p = 0 too, where half is 0.
+  const int32_t old_marker = 1 << p;
   for (uint32_t x = 0; x < st.width; ++x, ++wp) {
     uint32_t w = *wp;
     // Samples that were significant before this bit-plane: σ = 1 and π = 0.
