@@ -736,7 +736,8 @@ int main(int argc, char *argv[]) {
 
   // Output file handles (opened lazily on the last iteration's first row).
   std::vector<FILE *> fps;
-  bool output_failed = false;  // an output file could not be opened
+  std::vector<std::string> out_names;  // their names, for the message about a failed write
+  bool output_failed = false;          // an output file could not be opened
   bool decode_failed = false;  // decoding threw: the output is incomplete
   std::vector<uint8_t> row_buf;
   // Per component, as the components can differ in bit depth and signedness: bytes per
@@ -820,6 +821,7 @@ int main(int argc, char *argv[]) {
                 }
                 fprintf(fp, "P6 %d %d %d\n", img_width[0], img_height[0],
                         (1 << img_depth[0]) - 1);
+                out_names.assign(1, fname);
                 fps.push_back(fp);
                 fps.push_back(nullptr);
                 fps.push_back(nullptr);
@@ -828,13 +830,15 @@ int main(int argc, char *argv[]) {
                 // One file per component (PGM, PGX, or RAW)
                 reserve_open_files(nc);
                 fps.resize(nc, nullptr);
+                out_names.resize(nc);
                 for (uint16_t c = 0; c < nc; ++c) {
                   char index[16];
                   snprintf(index, sizeof(index), "_%02d", c);
                   const std::string fname =
                       std::string(outfile_name, static_cast<size_t>(outfile_ext_name - outfile_name))
                       + index + outfile_ext_name;
-                  fps[c] = fopen(fname.c_str(), "wb");
+                  out_names[c] = fname;
+                  fps[c]       = fopen(fname.c_str(), "wb");
                   if (fps[c] == nullptr) {
                     printf("ERROR: Failed to open output file: %s\n", fname.c_str());
                     output_failed = true;
@@ -961,9 +965,18 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  for (FILE *fp : fps)
-    if (fp) fclose(fp);
-  if (output_failed || decode_failed) return EXIT_FAILURE;
+  // A failed write (no space left, for example) sets the error indicator of its file, but a small
+  // file is written only when it is closed.  One message is enough for all components.
+  bool write_failed = false;
+  for (size_t c = 0; c < fps.size(); ++c) {
+    if (fps[c] == nullptr) continue;
+    const bool error = ferror(fps[c]) != 0;
+    if ((fclose(fps[c]) != 0 || error) && !write_failed) {
+      printf("ERROR: cannot write the output file %s\n", out_names[c].c_str());
+      write_failed = true;
+    }
+  }
+  if (write_failed || output_failed || decode_failed) return EXIT_FAILURE;
 
   auto duration = std::chrono::high_resolution_clock::now() - start;
   auto count    = std::chrono::duration_cast<std::chrono::microseconds>(duration).count();

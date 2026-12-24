@@ -234,6 +234,8 @@ class openhtj2k_encoder {
   // not supported.  Makes a Part 2 codestream with expounded quantization step sizes, and
   // takes no Qfactor, derived quantization or JP2 file format.  invoke_* throws otherwise.
   OPENHTJ2K_EXPORT void set_decomposition(const std::vector<uint8_t> &directions);
+  // Encode, and return the size of the output in bytes.  Without set_output_buffer() the output
+  // goes to the file named in the constructor; they throw when it cannot be written in full.
   OPENHTJ2K_EXPORT size_t invoke_line_based();
   OPENHTJ2K_EXPORT size_t
   invoke_line_based_stream(std::function<void(uint32_t, int32_t **, uint16_t)> src_fn);
