@@ -83,12 +83,13 @@ struct pass_setup {
 // updates the column's register word w and the neighbouring words.
 template <bool Raw>
 EBCOT_FORCE_INLINE void decode_new_significance(mq_decoder &mq, const pass_setup &st, uint32_t *wp,
-                                                uint32_t &w, int32_t *col, uint32_t i, int32_t one_half) {
+                                                uint32_t &w, int32_t *col, uint32_t i, int32_t one_half,
+                                                bool causal) {
   uint32_t sign;
   if (Raw) {
     sign = mq.get_raw_symbol();
   } else {
-    const uint32_t idx = ebcot::sign_context_index(w, wp[-1], wp[1], i, st.causal);
+    const uint32_t idx = ebcot::sign_context_index(w, wp[-1], wp[1], i, causal);
     sign               = (mq.decode(sign_LUT[0][idx]) ^ sign_LUT[1][idx]) & 1u;
   }
   col[i * st.sample_stride] |= one_half | static_cast<int32_t>(sign << 31);
@@ -100,13 +101,13 @@ EBCOT_FORCE_INLINE void decode_new_significance(mq_decoder &mq, const pass_setup
 // significant neighbour.
 template <bool Raw>
 EBCOT_FORCE_INLINE void sigprop_sample(mq_decoder &mq, const pass_setup &st, uint32_t *wp, uint32_t &w,
-                                       int32_t *col, uint32_t i, int32_t one_half) {
+                                       int32_t *col, uint32_t i, int32_t one_half, bool causal) {
   if (w & ebcot::sigma_bit(i)) return;
-  const uint32_t nb = ebcot::sigma_neighbourhood(w, i, st.causal);
+  const uint32_t nb = ebcot::sigma_neighbourhood(w, i, causal);
   if (nb == 0) return;
   w |= ebcot::pi_bit(i);
   const uint32_t bit = Raw ? mq.get_raw_symbol() : mq.decode(st.sig_lut[nb]);
-  if (bit) decode_new_significance<Raw>(mq, st, wp, w, col, i, one_half);
+  if (bit) decode_new_significance<Raw>(mq, st, wp, w, col, i, one_half, causal);
 }
 
 // One sample of the magnitude refinement pass: coded if it was significant before
@@ -139,28 +140,40 @@ EBCOT_FORCE_INLINE void cleanup_sample(mq_decoder &mq, const pass_setup &st, uin
                                        int32_t *col, uint32_t i, int32_t one_half) {
   if (w & (ebcot::sigma_bit(i) | ebcot::pi_bit(i))) return;
   if (mq.decode(st.sig_lut[ebcot::sigma_neighbourhood(w, i, st.causal)]))
-    decode_new_significance<false>(mq, st, wp, w, col, i, one_half);
+    decode_new_significance<false>(mq, st, wp, w, col, i, one_half, st.causal);
 }
 
 // Each pass walks the stripes; a full stripe (4 rows) is unrolled so that every
 // row's bit positions are constants, and a final partial stripe takes a loop.
-template <bool Raw, bool Full>
-EBCOT_FORCE_INLINE void sigprop_stripe(mq_decoder &mq, const pass_setup &st, uint32_t *wp, int32_t *sp,
+// The significance propagation pass takes the causal mode as a template argument and
+// walks the context words and samples with pointers, so that the loop needs fewer
+// registers and the coder's A and C stay in registers across the stripe.
+template <bool Raw, bool Full, bool Causal>
+EBCOT_FORCE_INLINE void sigprop_stripe(mq_decoder &mq, const pass_setup &st, uint32_t *wp, int32_t *col,
                                        uint32_t rows, int32_t one_half) {
-  for (uint32_t x = 0; x < st.width; ++x, ++wp) {
+  for (uint32_t *const end = wp + st.width; wp != end; ++wp, ++col) {
     uint32_t w = *wp;
     if ((w & ebcot::SIGMA_WINDOW) == 0) continue;  // no significant neighbour: nothing to code
-    int32_t *col = sp + x;
     if (Full) {
-      sigprop_sample<Raw>(mq, st, wp, w, col, 0, one_half);
-      sigprop_sample<Raw>(mq, st, wp, w, col, 1, one_half);
-      sigprop_sample<Raw>(mq, st, wp, w, col, 2, one_half);
-      sigprop_sample<Raw>(mq, st, wp, w, col, 3, one_half);
+      sigprop_sample<Raw>(mq, st, wp, w, col, 0, one_half, Causal);
+      sigprop_sample<Raw>(mq, st, wp, w, col, 1, one_half, Causal);
+      sigprop_sample<Raw>(mq, st, wp, w, col, 2, one_half, Causal);
+      sigprop_sample<Raw>(mq, st, wp, w, col, 3, one_half, Causal);
     } else {
-      for (uint32_t i = 0; i < rows; ++i) sigprop_sample<Raw>(mq, st, wp, w, col, i, one_half);
+      for (uint32_t i = 0; i < rows; ++i) sigprop_sample<Raw>(mq, st, wp, w, col, i, one_half, Causal);
     }
     *wp = w;
   }
+}
+
+template <bool Raw, bool Causal>
+EBCOT_FORCE_INLINE void sigprop_stripes(mq_decoder &mq, const pass_setup &st, int32_t one_half) {
+  uint32_t *wp = st.ctx + st.ctx_stride + 1;
+  int32_t *sp  = st.samples;
+  uint32_t y0  = 0;
+  for (; y0 + 4 <= st.height; y0 += 4, wp += st.ctx_stride, sp += 4 * st.sample_stride)
+    sigprop_stripe<Raw, true, Causal>(mq, st, wp, sp, 4, one_half);
+  if (y0 < st.height) sigprop_stripe<Raw, false, Causal>(mq, st, wp, sp, st.height - y0, one_half);
 }
 
 template <bool Raw>
@@ -168,14 +181,10 @@ EBCOT_PASS_NOINLINE void decode_sigprop(j2k_codeblock *block, uint8_t p, int32_t
   mq_decoder mq = mq_io;
   const pass_setup st(block);
   const int32_t one_half = (1 << p) | half;
-  for (uint32_t y0 = 0, s = 0; y0 < st.height; y0 += 4, ++s) {
-    uint32_t *wp = st.ctx + (s + 1) * st.ctx_stride + 1;
-    int32_t *sp  = st.samples + y0 * st.sample_stride;
-    if (st.height - y0 >= 4)
-      sigprop_stripe<Raw, true>(mq, st, wp, sp, 4, one_half);
-    else
-      sigprop_stripe<Raw, false>(mq, st, wp, sp, st.height - y0, one_half);
-  }
+  if (st.causal)
+    sigprop_stripes<Raw, true>(mq, st, one_half);
+  else
+    sigprop_stripes<Raw, false>(mq, st, one_half);
   mq_io = mq;
 }
 
@@ -233,10 +242,25 @@ EBCOT_PASS_NOINLINE void decode_cleanup(j2k_codeblock *block, uint8_t p, int32_t
         uint32_t r   = 0;  // first row still to code
         if ((w & run_mask) == 0) {
           // Run mode: all four samples are insignificant with insignificant neighbours.
+          // The run-length decisions of a run of such columns that are certain to be 0
+          // with no renormalisation are taken together.
+#if !defined(CDP) && !defined(MQNAIVE)
+          uint32_t run = 1;
+          if (mq.can_skip_two(label_run))
+            while (run < 16 && x + run < st.width && (wp[run] & run_mask) == 0) ++run;
+          if (run > 1) {
+            const uint32_t k = mq.skip_zeros(label_run, run);
+            if (k) {
+              x += k - 1;
+              wp += k - 1;
+              continue;
+            }
+          }
+#endif
           if (mq.decode(label_run) == 0) continue;  // all four stay insignificant; no π is set
           r = static_cast<uint32_t>(mq.decode(label_uni)) << 1;
           r |= mq.decode(label_uni);
-          decode_new_significance<false>(mq, st, wp, w, col, r, one_half);
+          decode_new_significance<false>(mq, st, wp, w, col, r, one_half, st.causal);
           ++r;
         }
         if (r == 0) cleanup_sample(mq, st, wp, w, col, 0, one_half);
@@ -269,6 +293,10 @@ static void decode_passes(j2k_codeblock *block, const uint8_t ROIshift) {
   // The passes of every layer the packets delivered.
   const uint8_t num_decode_pass = block->num_passes;
   mq_decoder mq_dec(block->get_compressed_data());
+#if !defined(CDP) && !defined(MQNAIVE)
+  mq_decoder::input mq_in{};
+  mq_dec.in = &mq_in;
+#endif
   // mq_dec.set_dynamic_table();
 
   const auto M_b           = static_cast<int32_t>(block->get_Mb());
