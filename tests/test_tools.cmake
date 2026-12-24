@@ -35,6 +35,12 @@ target_include_directories(finalize_narrow_check PRIVATE source/core/transform s
                                                          source/core/interface)
 target_link_libraries(finalize_narrow_check PRIVATE openhtj2k_internal)
 
+# deep_samples_check: decodes samples of more than 16 bits and compares them with a PGX file
+add_executable(deep_samples_check)
+add_subdirectory(tests/tools/deep_samples_check)
+target_include_directories(deep_samples_check PUBLIC source/core/interface)
+target_link_libraries(deep_samples_check PUBLIC open_htj2k PRIVATE openhtj2k_internal)
+
 # reuse_switch_check: the single-tile reuse path when the coding parameters change
 # between frames
 add_executable(reuse_switch_check)

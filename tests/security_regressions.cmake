@@ -558,9 +558,9 @@ endforeach()
 
 # Bounds taken from the codestream before they are used as shift counts or array sizes:
 # a Part 1 code-block whose zero bit-planes and coding passes run below bit 0 of the
-# samples; a quantization exponent giving a subband more than 30 magnitude bit-planes
-# (Part 1 and HT dequantization shift by 31 - M_b and M_b + 1); a code-block segment length
-# signalled in more than 32 bits.
+# samples; a quantization exponent giving a subband more magnitude bit-planes than its
+# code-blocks hold (dequantization shifts by 31 - M_b and, for HT, M_b + 1); a code-block
+# segment length signalled in more than 32 bits.
 foreach(_t 1 4)
   _sec_decode_test(security_part1_missing_msbs_t${_t} security_part1_missing_msbs.jph ${_t}
                    "missing MSBs of .* coding passes|decode task failed")

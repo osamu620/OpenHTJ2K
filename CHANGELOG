@@ -18,6 +18,11 @@
 - Transcoder: no longer labelled experimental.
 
 ## Fixed
+- Decoder: irreversible subbands with 31 magnitude bit-planes decode when their
+  code-blocks are Part 1 (EBCOT) ones. They are valid, but the decoder refused
+  them ("has 31 magnitude bit-planes ... 0 to 30 are supported"). HT code-blocks
+  and reversible subbands with 31 are still refused, and so is the transcoding
+  of such a codestream to HTJ2K. Decoded output is otherwise unchanged (#543).
 - Transcoder: `-order` with `-drop_profile` no longer stops with "the main
   header changed its length" when the main header already has the requested order
   and only the COD of a tile-part header changes. Dropping the profile there
