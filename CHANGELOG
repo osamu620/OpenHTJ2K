@@ -28,6 +28,10 @@
   code-blocks are not affected. Decoded output is identical, except that a
   corrupt code-block whose bytes are not a valid MQ codeword can decode to
   other wrong samples than before.
+- Decoder: 32-bit x86 and 32-bit ARM builds use 32-bit words in the MQ decoder.
+  Photos, textures and graphics decode in 10% to 20% less time than with the
+  64-bit words on 32-bit x86, and in 7% to 17% less on a Raspberry Pi 3 Model B+.
+  Builds with 64-bit registers and the decoded output are unchanged.
 
 ## Fixed
 - Decoder: irreversible subbands with 31 magnitude bit-planes decode when their
