@@ -51,9 +51,9 @@ void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass)
     in->len          = segment_length;
     in->pos          = 1;
     in->marker       = 0;
-    a64              = 1ull << 63;
+    a_reg            = word{0x8000} << TOP;
     const uint8_t b0 = segment_length ? in->seg[0] : 0xFF;
-    c64              = refill((static_cast<uint64_t>(b0) << 48 | 1ull << 47) << 7, *in);
+    c_reg            = refill((word{b0} << TOP | word{1} << (TOP - 1)) << 7, *in);
     return;
 #endif
     A = Areg_min;
@@ -74,7 +74,7 @@ void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass)
 }
 
 #if !defined(CDP) && !defined(MQNAIVE)
-  // Reads bytes into c until at least 40 bits lie ahead (BYTEIN), moving the sentinel below
+  // Reads bytes into c until at least TOP - 8 bits lie ahead (BYTEIN), moving the sentinel below
   // them.  After 0xFF, a byte above 0x8F is a marker and is never consumed: from it on, 1 bits
   // are fed.  Past the segment's end, 0xFF bytes are read, so its end acts as a marker too.
   // A byte after 0xFF holds 7 bits under a stuff bit that carries into the 0xFF; one whose
@@ -85,16 +85,16 @@ __declspec(noinline)
   #else
 __attribute__((noinline))
   #endif
-uint64_t
-mq_decoder::refill(uint64_t c, input &in) {
+mq_decoder::word
+mq_decoder::refill(word c, input &in) {
   auto byte_at     = [&](uint32_t i) -> uint8_t { return i < in.len ? in.seg[i] : 0xFF; };
   uint32_t &pos    = in.pos;
   uint32_t &marker = in.marker;
-  int bits         = 47 - mq_fast::ctz64(c);
+  int bits         = TOP - 1 - mq_fast::ctz(c);
   c &= c - 1;
-  while (bits < 40) {
+  while (bits < TOP - 8) {
     if (marker) {
-      c += 0xFFull << (40 - bits);
+      c += word{0xFF} << (TOP - 8 - bits);
       bits += 8;
       continue;
     }
@@ -105,15 +105,15 @@ mq_decoder::refill(uint64_t c, input &in) {
         continue;
       }
       if ((next & 0x80) && bits >= 0) break;
-      c += static_cast<uint64_t>(next) << (41 - bits);
+      c += word{next} << (TOP - 7 - bits);
       bits += 7;
     } else {
-      c += static_cast<uint64_t>(next) << (40 - bits);
+      c += word{next} << (TOP - 8 - bits);
       bits += 8;
     }
     pos++;
   }
-  return c | 1ull << (47 - bits);
+  return c | word{1} << (TOP - 1 - bits);
 }
 #endif
 
