@@ -7,8 +7,9 @@ Everything here is produced by two scripts, `tools/bench/lossless_vs_openjpeg.py
 and `tools/bench/lossy_decode_vs_openjpeg.py`, so the numbers can be
 regenerated on any machine and refreshed at each release.
 
-Measured 2026-11-26 on OpenHTJ2K 0.30.0 against OpenJPEG v2.5.4. The lossless
-numbers are within 1% of those measured on 0.23.0 (2026-11-01).
+Measured 2026-12-30 on OpenHTJ2K 0.33.0 against OpenJPEG v2.5.4. Against the
+numbers measured on 0.30.0 (2026-11-26), Part 1 decoding of the 4K frame takes
+30% to 40% less time; the other 4K times are within about 3%.
 
 ## Lossless coding
 
@@ -27,24 +28,24 @@ Codec time as reported by each tool:
 
 | Lossless, one thread | OpenJPEG 2.5.4 | OpenHTJ2K Part 1 | OpenHTJ2K HT |
 |---|---:|---:|---:|
-| Encode | 798 ms | 555 ms (1.4×) | 69 ms (11.6×) |
-| Decode | 582 ms | 548 ms (1.1×) | 64 ms (9.1×) |
+| Encode | 795 ms | 540 ms (1.5×) | 68 ms (11.7×) |
+| Decode | 578 ms | 331 ms (1.7×) | 63 ms (9.2×) |
 | Codestream | 5.437 MB | 5.437 MB | 6.275 MB |
 
 Wall time of the whole CLI process (read the PPM, code, write the output):
 
 | Lossless, one thread | OpenJPEG 2.5.4 | OpenHTJ2K Part 1 | OpenHTJ2K HT |
 |---|---:|---:|---:|
-| Encode | 802 ms | 558 ms (1.4×) | 71 ms (11.3×) |
-| Decode | 811 ms | 551 ms (1.5×) | 66 ms (12.2×) |
+| Encode | 800 ms | 543 ms (1.5×) | 70 ms (11.5×) |
+| Decode | 805 ms | 334 ms (2.4×) | 65 ms (12.3×) |
 
 `kodim23.ppm` (768×512 8-bit RGB, `conformance_data/references/`), the
 in-repository fixture, codec time:
 
 | Lossless, one thread | OpenJPEG 2.5.4 | OpenHTJ2K Part 1 | OpenHTJ2K HT |
 |---|---:|---:|---:|
-| Encode | 52 ms | 44 ms (1.2×) | 4 ms (13.7×) |
-| Decode | 42 ms | 44 ms (1.0×) | 3 ms (13.3×) |
+| Encode | 52 ms | 43 ms (1.2×) | 4 ms (14.0×) |
+| Decode | 41 ms | 26 ms (1.6×) | 3 ms (13.3×) |
 | Codestream | 0.418 MB | 0.418 MB | 0.460 MB |
 
 Reading the numbers:
@@ -73,23 +74,23 @@ Codec time as reported by each tool:
 
 | Lossy 9/7 decode, one thread | OpenJPEG 2.5.4 | OpenHTJ2K |
 |---|---:|---:|
-| Part 1 codestream (0.618 MB, 0.56 bpp) | 190 ms | 89 ms (2.1×) |
-| HT codestream (0.691 MB, 0.62 bpp) | 139 ms | 30 ms (4.7×) |
+| Part 1 codestream (0.618 MB, 0.56 bpp) | 190 ms | 62 ms (3.1×) |
+| HT codestream (0.691 MB, 0.62 bpp) | 139 ms | 29 ms (4.7×) |
 
 Wall time of the whole CLI process (read the codestream, decode, write the
 PPM):
 
 | Lossy 9/7 decode, one thread | OpenJPEG 2.5.4 | OpenHTJ2K |
 |---|---:|---:|
-| Part 1 codestream | 418 ms | 92 ms (4.5×) |
-| HT codestream | 367 ms | 32 ms (11.5×) |
+| Part 1 codestream | 416 ms | 64 ms (6.5×) |
+| HT codestream | 366 ms | 32 ms (11.6×) |
 
 `kodim23.ppm` at `Qfactor=90`, codec time:
 
 | Lossy 9/7 decode, one thread | OpenJPEG 2.5.4 | OpenHTJ2K |
 |---|---:|---:|
-| Part 1 codestream (0.042 MB, 0.85 bpp) | 7 ms | 6 ms (1.2×) |
-| HT codestream (0.045 MB, 0.91 bpp) | 4 ms | 2 ms (2.2×) |
+| Part 1 codestream (0.042 MB, 0.85 bpp) | 7 ms | 4 ms (1.7×) |
+| HT codestream (0.045 MB, 0.91 bpp) | 4 ms | 2 ms (2.3×) |
 
 Reading the numbers:
 
@@ -98,7 +99,7 @@ Reading the numbers:
   on the 4K frame and 40.82 dB on kodim23, for either block coder.
 - Encoding is not compared for lossy coding: OpenJPEG and OpenHTJ2K would have
   to be matched in rate and quality first.
-- Minimum and median differ by at most 1 ms in every cell.
+- Minimum and median differ by at most 2 ms in every cell.
 
 ## Method
 
