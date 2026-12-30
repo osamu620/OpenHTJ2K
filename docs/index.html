@@ -162,7 +162,7 @@
         <span class="badge">ITU-T T.814 &middot; ISO/IEC 15444-15</span>
         <span class="badge">BSD-3-Clause</span>
         <span class="badge">C++11 &middot; CMake 3.13+</span>
-        <span class="badge">v0.32.0</span>
+        <span class="badge">v0.33.0</span>
       </div>
       <h1 class="h1">High-Throughput<br/>JPEG 2000, <em>open source.</em></h1>
       <p class="lede">A complete <b>C++</b> implementation of JPEG 2000 Part 1 and
@@ -210,8 +210,8 @@
 
   <!-- LATEST RELEASE -->
   <section class="rel">
-    <span class="v">v0.32.0 &middot; Dec 2026</span>
-    <p><b>Fixes and speed.</b> The thread pool can no longer wait for good on a lost wake-up, the transcoder writes the CPF as Part 15 defines it and keeps a PRF profile on a round trip, and multi-threaded encodes and portable lossless encodes are faster.</p>
+    <span class="v">v0.33.0 &middot; Dec 2026</span>
+    <p><b>Faster Part 1 decoding.</b> JPEG 2000 Part 1 images decode in about a third less time on one thread, the transcoder changes the progression order without changing the format, and Part 1 codestreams with 31 magnitude bit-planes decode.</p>
     <a href="https://github.com/osamu620/OpenHTJ2K/releases">All releases &rarr;</a>
   </section>
 
@@ -221,7 +221,7 @@
     <div class="grid">
       <div class="cell">
         <h3>Standards compliance <span class="tag">Part 1 + Part 15</span></h3>
-        <p>Full HTJ2K encode + decode and Part 1 decode; partial Part 2.</p>
+        <p>Full HTJ2K and Part 1 encode + decode; partial Part 2.</p>
         <ul class="ul">
           <li>Conformance-tested against <b>ITU-T T.803 | ISO/IEC 15444-4</b></li>
           <li>JPH <code>.jph</code> and JP2 <code>.jp2</code> file formats</li>
@@ -257,11 +257,12 @@
         </ul>
       </div>
       <div class="cell">
-        <h3>Transcoder <span class="tag">experimental</span></h3>
-        <p>Part 1 &harr; HTJ2K in the coefficient domain: the decoder reconstructs the same image.</p>
+        <h3>Transcoder <span class="tag">coefficient domain</span></h3>
+        <p>Part 1 &harr; HTJ2K without decoding the image: the decoder reconstructs the same image.</p>
         <ul class="ul">
           <li>No wavelet transform, re-quantisation or colour transform</li>
           <li><code>-layers keep</code> preserves quality layers with placeholder passes</li>
+          <li><code>-keep_format</code> changes only the progression order</li>
           <li>Outputs decoded pixel-identically by OpenJPEG 2.5.4</li>
         </ul>
       </div>

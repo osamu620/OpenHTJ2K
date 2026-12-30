@@ -1,4 +1,17 @@
-# [Unreleased]
+# [0.33.0] - 2026-12-31
+
+Faster Part 1 decoding, and reordering without a change of format. The MQ
+decoder no longer branches on what it decodes, so a 4K frame coded with Part 1
+decodes in about a third less time on one thread of an x86-64 CPU. The
+transcoder's `-keep_format` changes the progression order of a Part 1 or HTJ2K
+codestream and keeps its code-blocks as they are, and the transcoder is no
+longer labeled experimental. Part 1 codestreams with 31 magnitude bit-planes,
+which are valid, now decode. The command-line tools report an output file that
+they cannot write in full.
+
+Encoded and transcoded output are byte-identical to 0.32.0. So is decoded
+output, except that a corrupt Part 1 code-block can decode to other wrong
+samples than before (see Performance).
 
 ## Added
 - Transcoder: `-keep_format` (library: `transcode_reorder()`) changes the
@@ -14,31 +27,38 @@
   code-block in a tile-component that mixes HT and Part 1 code-blocks as a
   decoder tells them apart, and includes a code-block with coding passes but no
   bytes in a codestream of one layer; neither occurs in what the encoder or the
-  other two transcoding ways write, whose output is unchanged.
-- Transcoder: no longer labelled experimental.
+  other two transcoding ways write, whose output is unchanged. (#630,
+  contributed by Matthias Fostel)
+- Transcoder: no longer labeled experimental.
 
 ## Performance
 - Decoder: Part 1 (EBCOT) code-blocks decode faster. The MQ decoder makes each
-  decision without a branch on the symbol or on renormalisation, reads up to
+  decision without a branch on the symbol or on renormalization, reads up to
   47 bits ahead, and keeps each context's Qe beside its state; the cleanup
   pass takes the run-length decisions of a run of empty columns that are
   certain to be 0 in one step. With one thread on an Intel Xeon (2.1 GHz,
   AVX-512) VM, GCC 13 builds decode eight Part 1 test codestreams (1024 and
-  2048 px; 5/3 lossless and 9/7 lossy) in 27% to 39% less time. HTJ2K
-  code-blocks are not affected. Decoded output is identical, except that a
-  corrupt code-block whose bytes are not a valid MQ codeword can decode to
-  other wrong samples than before.
-- Decoder: 32-bit x86 and 32-bit ARM builds use 32-bit words in the MQ decoder.
-  Photos, textures and graphics decode in 10% to 20% less time than with the
-  64-bit words on 32-bit x86, and in 7% to 17% less on a Raspberry Pi 3 Model B+.
-  Builds with 64-bit registers and the decoded output are unchanged.
+  2048 px; 5/3 lossless and 9/7 lossy) in 27% to 39% less time. On a Ryzen 9
+  9950X with GCC 14, a 4K frame takes 39% less time lossless and 30% less at
+  Qfactor=90. Very regular synthetic images gain less or take longer: 4-pixel
+  stripes take 11% less in a native build and 12% more in a portable x86-64 one,
+  and a smooth gradient takes 5% to 7% more. HTJ2K code-blocks are not affected.
+  Decoded output is identical, except that a corrupt code-block whose bytes are
+  not a valid MQ codeword can decode to other wrong samples than before. (#634,
+  contributed by Matthias Fostel)
+- Decoder: on 32-bit x86 and 32-bit ARM, the new MQ decoder uses 32-bit words.
+  Part 1 photos, textures and graphics decode in 14% to 27% less time than in
+  0.32.0 on 32-bit x86, and in 8% to 18% less on a Raspberry Pi 3 Model B+. Very
+  regular synthetic images can take longer (4% to 23% on 32-bit x86). (#636,
+  contributed by Matthias Fostel)
 
 ## Fixed
 - Decoder: irreversible subbands with 31 magnitude bit-planes decode when their
   code-blocks are Part 1 (EBCOT) ones. They are valid, but the decoder refused
   them ("has 31 magnitude bit-planes ... 0 to 30 are supported"). HT code-blocks
   and reversible subbands with 31 are still refused, and so is the transcoding
-  of such a codestream to HTJ2K. Decoded output is otherwise unchanged (#543).
+  of such a codestream to HTJ2K. Decoded output is otherwise unchanged (#543;
+  #635, contributed by Matthias Fostel).
 - Transcoder: `-order` with `-drop_profile` no longer stops with "the main
   header changed its length" when the main header already has the requested order
   and only the COD of a tile-part header changes. Dropping the profile there

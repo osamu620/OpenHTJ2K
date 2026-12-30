@@ -9,10 +9,11 @@
   options and examples.
 - [**cli_decoder.md**](cli_decoder.md): `open_htj2k_dec`, with its outputs,
   options and examples.
-- [**cli_transcoder.md**](cli_transcoder.md): `open_htj2k_transcode`
-  (experimental), which converts a Part 1 file to HTJ2K, and HTJ2K to Part 1,
-  in the coefficient domain. Covers its options, what it keeps and changes,
-  size, memory and limits, and the library functions.
+- [**cli_transcoder.md**](cli_transcoder.md): `open_htj2k_transcode`, which
+  converts a Part 1 file to HTJ2K, and HTJ2K to Part 1, in the coefficient
+  domain, and changes the progression order with or without changing the
+  format. Covers its options, what it keeps and changes, size, memory and
+  limits, and the library functions.
 - [**qfactor.md**](qfactor.md): the `Qfactor` quality setting.
   - How it sets the step sizes.
   - Flat weights for non-visual data (`Qweights=flat`).
@@ -24,8 +25,8 @@
   Node.js command-line decoder.
 - [**library.md**](library.md): the C++ API, with decode and encode
   examples, threads, errors and warnings.
-- [**benchmarks.md**](benchmarks.md): lossless speed against OpenJPEG, and
-  how it was measured.
+- [**benchmarks.md**](benchmarks.md): lossless and lossy speed against
+  OpenJPEG, and how it was measured.
 
 Every tool also prints its options with `-h`.
 
