@@ -56,27 +56,30 @@ namespace open_htj2k {
 
 class mq_decoder {
  public:
-  int32_t A;  // was uint16_t
-  int32_t t;  // was uint8_t
+#if defined(CDP) || defined(MQNAIVE)
+  int32_t A = 0;  // was uint16_t
   // Lower-bound interval
-#if defined(CDP)
-  int32_t C;  // the CDP implementation relies on its sign
-  int32_t D;  // only for CDP implementation
-#else
+  #if defined(CDP)
+  int32_t C = 0;  // the CDP implementation relies on its sign
+  int32_t D = 0;  // only for CDP implementation
+  #else
   // Unsigned: a valid codeword keeps C below A (< 2^24), but the bytes of a corrupt one
   // can push it past 2^31 as the renormalization shifts it up, which int32_t cannot hold.
-  uint32_t C;
-#endif
-  // Temporary byte register
-  int32_t T;  // was uint8_t
-  // position in byte-stream
-  uint32_t L;
-  // start position in byte-stream
-  OPENHTJ2K_MAYBE_UNUSED uint32_t L_start;
-  // position of current codeword segment boundary
-  uint32_t Lmax;
+  uint32_t C = 0;
+  #endif
   // dynamic table for context
-  uint16_t dynamic_table[2][19];
+  uint16_t dynamic_table[2][19] = {};
+#endif
+  // The members from here to byte_buffer also read the raw segments of the BYPASS mode.
+  int32_t t = 0;  // was uint8_t
+  // Temporary byte register
+  int32_t T = 0;  // was uint8_t
+  // position in byte-stream
+  uint32_t L = 0;
+  // start position in byte-stream
+  OPENHTJ2K_MAYBE_UNUSED uint32_t L_start = 0;
+  // position of current codeword segment boundary
+  uint32_t Lmax = 0;
   // Byte-stream buffer
   uint8_t const *byte_buffer;
 #if !defined(CDP) && !defined(MQNAIVE)
@@ -132,11 +135,13 @@ class mq_decoder {
   }
 #endif
   explicit mq_decoder(const uint8_t *buf);
-  void fill_LSBs();
   void init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass);
   void init_states_for_all_contexts();
+#if defined(CDP) || defined(MQNAIVE)
+  void fill_LSBs();
   void renormalize_once();
   void renormalize();
+#endif
   uint8_t decode(uint8_t label);
   uint8_t get_raw_symbol();
   void finish();
@@ -144,12 +149,6 @@ class mq_decoder {
 
 // The per-symbol routines are defined here so that the coding-pass loops in
 // block_decoding.cpp can inline them and keep the coder state in registers.
-#if defined(MQNAIVE)
-  #define MQMINOFF 0
-#else
-  #define MQMINOFF 8
-#endif
-static constexpr int32_t Areg_min = 1 << (15 + MQMINOFF);
 
 // static table for state transition (32bits)
 // Xs (1bit), Sigma_mps (6bit in 7bit),Sigma_lps (6bit in 8bit), Qe (16bit)
@@ -160,6 +159,14 @@ static constexpr uint32_t static_table[47] = {
     0x19161c01, 0x1a171801, 0x1b181601, 0x1c191401, 0x1d1a1201, 0x1e1b1101, 0x1f1c0ac1, 0x201d09c1,
     0x211e08a1, 0x221f0521, 0x23200441, 0x242102a1, 0x25220221, 0x26230141, 0x27240111, 0x28250085,
     0x29260049, 0x2a270025, 0x2b280015, 0x2c290009, 0x2d2a0005, 0x2d2b0001, 0x2e2e5601};
+
+#if defined(CDP) || defined(MQNAIVE)
+  #if defined(MQNAIVE)
+    #define MQMINOFF 0
+  #else
+    #define MQMINOFF 8
+  #endif
+static constexpr int32_t Areg_min = 1 << (15 + MQMINOFF);
 
 inline void mq_decoder::renormalize() {
   int32_t n = static_cast<int32_t>(count_leading_zeros(static_cast<uint32_t>(A))) - 8;
@@ -200,8 +207,7 @@ inline void mq_decoder::fill_LSBs() {
     C += static_cast<uint32_t>(T) << (8 - t);
   }
 }
-
-#if !defined(CDP) && !defined(MQNAIVE)
+#else
 namespace mq_fast {
 typedef mq_decoder::word word;
 static constexpr int TOP = mq_decoder::TOP;
@@ -257,8 +263,8 @@ constexpr word after_lps(uint32_t idx) {
   #define MQ_NEXT_10(i) \
     MQ_NEXT_2(i), MQ_NEXT_2((i) + 2), MQ_NEXT_2((i) + 4), MQ_NEXT_2((i) + 6), MQ_NEXT_2((i) + 8)
 static constexpr word NEXT[94][4] = {MQ_NEXT_10(0),  MQ_NEXT_10(10), MQ_NEXT_10(20), MQ_NEXT_10(30),
-                                         MQ_NEXT_10(40), MQ_NEXT_10(50), MQ_NEXT_10(60), MQ_NEXT_10(70),
-                                         MQ_NEXT_10(80), MQ_NEXT_2(90),  MQ_NEXT_2(92)};
+                                     MQ_NEXT_10(40), MQ_NEXT_10(50), MQ_NEXT_10(60), MQ_NEXT_10(70),
+                                     MQ_NEXT_10(80), MQ_NEXT_2(90),  MQ_NEXT_2(92)};
   #undef MQ_NEXT_10
   #undef MQ_NEXT_2
   #undef MQ_NEXT_1

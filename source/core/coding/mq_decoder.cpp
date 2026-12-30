@@ -35,8 +35,7 @@
 
 namespace open_htj2k {
 
-mq_decoder::mq_decoder(const uint8_t *const buf)
-    : A(0), t(0), C(0), T(0), L(0), L_start(0), Lmax(0), dynamic_table{{}}, byte_buffer(buf) {}
+mq_decoder::mq_decoder(const uint8_t *const buf) : byte_buffer(buf) {}
 
 void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass) {
   L_start = buf_pos;
@@ -54,8 +53,7 @@ void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass)
     a_reg            = word{0x8000} << TOP;
     const uint8_t b0 = segment_length ? in->seg[0] : 0xFF;
     c_reg            = refill((word{b0} << TOP | word{1} << (TOP - 1)) << 7, *in);
-    return;
-#endif
+#else
     A = Areg_min;
     C = 0;
     fill_LSBs();
@@ -63,12 +61,13 @@ void mq_decoder::init(uint32_t buf_pos, uint32_t segment_length, bool is_bypass)
     fill_LSBs();
     C <<= 7;
     t -= 7;
-#if defined(CDP)
+  #if defined(CDP)
     // only for CDP implementation
     D = A - Areg_min;
     D = (C < D) ? C : D;
     A -= D;
     C -= D;
+  #endif
 #endif
   }
 }
@@ -123,7 +122,7 @@ void mq_decoder::init_states_for_all_contexts() {
   cx[0]  = mq_fast::cx_of(4 << 1);
   cx[17] = mq_fast::cx_of(3 << 1);
   cx[18] = mq_fast::cx_of(46 << 1);
-#endif
+#else
   for (uint8_t i = 0; i < 19; i++) {
     dynamic_table[0][i] = 0;
     dynamic_table[1][i] = 0;
@@ -131,8 +130,10 @@ void mq_decoder::init_states_for_all_contexts() {
   dynamic_table[0][0]  = 4;
   dynamic_table[0][17] = 3;
   dynamic_table[0][18] = 46;
+#endif
 }
 
+#if defined(CDP) || defined(MQNAIVE)
 void mq_decoder::renormalize_once() {
   if (t == 0) {
     fill_LSBs();
@@ -141,6 +142,7 @@ void mq_decoder::renormalize_once() {
   C <<= 1;
   t--;
 }
+#endif
 
 #if defined(MQNAIVE)
 // Naive implementation
